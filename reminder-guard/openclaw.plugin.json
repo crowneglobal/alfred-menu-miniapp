@@ -1,0 +1,7 @@
+{
+  "id": "reminder-guard",
+  "name": "Reminder guard",
+  "description": "A reminder can only be changed or deleted from the chat it posts to (or by a human on the Automations page). Every deletion keeps a permanent receipt.",
+  "version": "1.0.0",
+  "configSchema": { "type": "object", "additionalProperties": false, "properties": { "enabled": { "type": "boolean" } } }
+}

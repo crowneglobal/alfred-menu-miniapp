@@ -1,0 +1,21 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { createTelegramSourceHistory } from './index.mjs';
+import { WORKER_SOURCE } from './worker-source.mjs';
+const s={accountId:'default',botUserId:1675873115,chatId:'-100123',threadId:10,senderId:'6623841750',sessionKey:'test',assertCurrent(){}};
+const msg=(id,threadId=20,senderId=s.senderId,type='photo')=>({messageId:id,chatId:s.chatId,sourceChatId:s.chatId,phase:'current',botUserId:s.botUserId,topicVerified:true,threadId,senderId,body:'',attachment:{type,mime:type==='photo'?'image/jpeg':'application/pdf',size:3}});
+function reader(nodes,over={}) {return createTelegramSourceHistory({authorizeCurrent:async()=>s,authorizeMessage:async(_s,m)=>m.senderId===s.senderId,reauthorizeCurrent:async()=>true,publishAttachment:async()=>({path:'synthetic'}),cursorKey:'secret',run:async p=>{const found=p.messageId?nodes.filter(m=>m.messageId===p.messageId):nodes.filter(m=>!p.offset||m.messageId<p.offset);const page=found.slice(0,p.limit);return {ownerId:Number(s.senderId),botUserId:s.botUserId,chatId:s.chatId,sourceChatId:s.chatId,phase:'current',messages:page,examinedCount:page.length,hasMore:found.length>page.length,nextOffset:page.at(-1)?.messageId,dataBase64:'YWJj'};},...over});}
+test('own-author photos and PDF across topics, pagination coverage',async()=>{const r=reader([msg(5),msg(4,30,'999'),msg(3,40,s.senderId,'document')]);const a=await r({action:'read',scope:'group',media:'attachments',limit:1});assert.equal(a.messages[0].provenance.threadId,20);assert.ok(a.nextCursor);assert.equal(a.coverage.complete,false);const b=await r({action:'read',scope:'group',media:'attachments',limit:1,cursor:a.nextCursor});assert.equal(b.messages[0].messageId,3);assert.equal(b.coverage.complete,true);assert.equal(b.coverage.attachmentContentsSearched,false);for(const x of [a,b]){const d=await r({action:'download',scope:'group',messageRef:x.messages[0].messageRef});assert.equal(d.attachment.size,3);assert.equal(d.attachment.sha256.length,64);}});
+test('default topic, wrong group and unverified topic fail closed',async()=>{await assert.rejects(reader([msg(5)])({action:'read'}),/SOURCE_MESSAGE_MISMATCH/);await assert.rejects(reader([{...msg(5),chatId:'-100999'}])({action:'read',scope:'group'}),/SOURCE_MESSAGE_MISMATCH/);await assert.rejects(reader([{...msg(5),topicVerified:false}])({action:'read',scope:'group'}),/SOURCE_MESSAGE_MISMATCH/);});
+test('signed refs reject altered scope, requester, group and tampering',async()=>{const r=reader([msg(5)]);const a=await r({action:'read',scope:'group'});const ref=a.messages[0].messageRef;await assert.rejects(r({action:'download',messageRef:ref}),/CURSOR_SCOPE_MISMATCH/);await assert.rejects(r({action:'download',scope:'group',messageRef:ref+'x'}),/INVALID_CURSOR/);for(const extra of [{senderId:'999'},{chatId:'-100999'},{sessionKey:'other'}])await assert.rejects(reader([],{authorizeCurrent:async()=>({...s,...extra})})({action:'read',scope:'group',messageRef:ref}),/CURSOR_SCOPE_MISMATCH/);});
+test('denied authors and revoked policy never publish bytes',async()=>{let writes=0;const r=reader([msg(5,20,'999')],{publishAttachment:async()=>{writes++;}});const a=await r({action:'download',scope:'group',messageId:5});assert.equal(a.messages.length,0);assert.equal(writes,0);await assert.rejects(reader([msg(5)],{reauthorizeCurrent:async()=>false})({action:'download',scope:'group',messageId:5}),/CURRENT_POLICY_DENIED/);});
+test('cursor binds media and query',async()=>{const r=reader([msg(5),msg(4)]);const a=await r({action:'read',scope:'group',limit:1});await assert.rejects(r({action:'read',scope:'group',media:'photo',cursor:a.nextCursor}),/CURSOR_SCOPE_MISMATCH/);});
+test('worker syntax and scope validation',()=>{const script=WORKER_SOURCE+`
+r={'scope':{'accountId':'default','botUserId':1675873115,'chatId':'-100123','threadId':10,'senderId':'6623841750','allTopics':True},'action':'read'}
+assert validate(r)['allTopics'] is True
+r['scope']['allTopics']='yes'
+try: validate(r)
+except ValueError: pass
+else: raise AssertionError('invalid scope accepted')
+`;execFileSync('python3',['-c',script],{timeout:5000});assert.ok(WORKER_SOURCE.indexOf('if owner!=1078092674 and m.sender_id!=owner:continue')<WORKER_SOURCE.indexOf('data=await c.download_media'));});

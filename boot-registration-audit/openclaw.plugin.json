@@ -1,0 +1,21 @@
+{
+  "id": "boot-registration-audit",
+  "name": "Boot Registration Audit",
+  "description": "Boot invariant: every gateway boot, assert each expected guard/behavior extension registered. Any silent load-failure raises a SEV-1 flag to Sami. Shadow-first (logs only) until armed.",
+  "version": "1.0.0",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "enabled": { "type": "boolean" },
+      "shadow": { "type": "boolean" },
+      "expected": { "type": "array", "items": { "type": "string" } },
+      "doctorCommand": { "type": "string" },
+      "doctorTimeoutMs": { "type": "number" },
+      "bootDelayMs": { "type": "number" },
+      "alertChatId": { "type": "string" },
+      "alertThreadId": { "type": "string" },
+      "alertMention": { "type": "string" }
+    }
+  }
+}

@@ -1,0 +1,470 @@
+import { randomBytes, scryptSync, timingSafeEqual, createHash } from 'node:crypto';
+import { readFileSync, writeFileSync, renameSync } from 'node:fs';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+// S9 (Darren 2026-10-27): owner-level reads beyond the current group (search everything, links to other
+// groups), and any owner read by an anonymous admin, need the owner's personal PIN: a secret set once with
+// /setpin and entered with /pin in the owner's private chat with Alfred. /setpin and /pin are plugin
+// commands, so they bypass the AI: the PIN never reaches the model, its transcript or the AI provider.
+// Only a salted scrypt hash is stored. Reset is possible only from Terminal on the Mac mini.
+export const ANONYMOUS_ADMIN_ID = '1087968824';
+export const OWNER_NAMES = new Map([['1078092674', 'Darren'], ['6623841750', 'Fio']]);
+export const PIN_FILE = join(process.env.HOME || '', '.openclaw', 'extensions', 'safety-guardrails', 'owner-pins.json');
+// L1 (Darren 2026-10-28, 'endless PIN loop'): one PIN unlocks the owner for 60 minutes, extended each time it's used,
+// so long jobs and follow-ups don't ask again.
+const PENDING_TTL_MS = 10 * 60_000, GRANT_TTL_MS = 60 * 60_000, PROMPT_GAP_MS = 3 * 60_000, MAX_FAILURES = 5, LOCK_MS = 15 * 60_000;
+// #398A (Darren 2026-11-01): a PIN timeout is one short line plus a "Send again" button, never prose from the model.
+// The button re-submits the owner's last request in that chat through OpenClaw's own button hook (submitText).
+const RETRY_TTL_MS = 30 * 60_000, LAST_TEXT_TTL_MS = 2 * 60 * 60_000;
+export const RETRY_NAMESPACE = 'sgpin';
+export const TIMEOUT_TEXT = '⏱ PIN timed out. Nothing was read.';
+const PIN_RE = /^\d{6,12}$/;
+// #434A (Darren 2026-11-03, 'Why didn't you delete this attempt'): digits sent after the PIN window closed, or with
+// the wrong number of digits, are still a PIN attempt. Code handles and removes them; they never reach the model.
+// Late digits count as an attempt only within 2 hours of a PIN prompt to that owner.
+const ATTEMPT_RE = /^\d{4,12}$/, LATE_ATTEMPT_MS = 2 * 60 * 60_000;
+const topicKey = (chatId, threadId) => `${chatId}:${threadId != null && String(threadId) !== '1' ? threadId : ''}`;
+const threadParam = threadId => threadId != null && Number(threadId) > 1 ? { message_thread_id: Number(threadId) } : {};
+const accessName = value => String(value ?? '')
+  .replace(/[\u0000-\u001f\u007f]/g, ' ')
+  .replace(/[\"“”]/g, "'")
+  .replace(/\s+/g, ' ')
+  .trim()
+  .slice(0, 120) || 'the requested history';
+const safeText = (value, limit = 300) => {
+  const text = String(value ?? '').replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
+  return text.length > limit ? `${text.slice(0, limit - 1)}…` : text;
+};
+const shortName = value => safeText(value, 160).split(/\s+/).filter(Boolean).slice(0, 5).join(' ') || 'the requested chat';
+const html = value => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const sourceUrl = ({ chatId, threadId, messageId }, privatePeerId = null) => {
+  const chat = String(chatId ?? ''), message = String(messageId ?? '');
+  if (!/^\d+$/.test(message)) return null;
+  if (/^-100\d+$/.test(chat)) {
+    const topic = threadId != null && Number(threadId) > 1 ? `${Number(threadId)}/` : '';
+    return `https://t.me/c/${chat.slice(4)}/${topic}${message}`;
+  }
+  return /^[1-9]\d*$/.test(chat) && /^[1-9]\d*$/.test(String(privatePeerId ?? ''))
+    ? `tg://openmessage?user_id=${privatePeerId}&message_id=${message}` : null;
+};
+const safeTelegramUrl = value => /^(?:https:\/\/)?t\.me\/c\/\d{5,}\/\d+(?:\/\d+)?\/?(?:\?.*)?$/.test(String(value ?? '').trim())
+  ? String(value).trim().replace(/^t\.me\//, 'https://t.me/') : null;
+const sourcePrompt = ({ source, access, targetUrl, privatePeerId, setup }) => {
+  const link = sourceUrl(source, privatePeerId);
+  if (!link || !safeText(source.text) || !safeText(source.chatName)) return null;
+  const topic = safeText(source.topicName) || (source.threadId != null && Number(source.threadId) > 1 ? `Topic ${Number(source.threadId)}` : '');
+  const location = topic ? `${safeText(source.chatName)} › ${topic}` : safeText(source.chatName);
+  const target = shortName(access || source.chatName), targetLink = safeTelegramUrl(targetUrl) || link;
+  const requester = safeText(source.senderName, 80) || OWNER_NAMES.get(String(source.senderId)) || 'Requestor';
+  const instruction = setup
+    ? 'To keep your history private, pick a PIN of 6 to 12 numbers and just send it to me as your next message.'
+    : `${html(requester)} needs to review message history in <a href="${html(targetLink)}">${html(target)}</a> please type your 6 digit pin.`;
+  return {
+    parse_mode: 'HTML',
+    text: `${instruction}\nRequest: “${html(safeText(source.text))}”\nSource: <a href="${html(link)}">${html(location)}</a>`,
+  };
+};
+
+const botToken = cfg => {
+  const t = cfg?.channels?.telegram;
+  const token = t?.accounts?.default?.botToken ?? t?.botToken;
+  return typeof token === 'string' && /^[1-9]\d*:[A-Za-z0-9_-]+$/.test(token) ? token : null;
+};
+const botPeerId = token => String(token ?? '').split(':', 1)[0].match(/^[1-9]\d*$/)?.[0] ?? null;
+async function botCall(fetchImpl, token, method, params) {
+  const res = await fetchImpl(`https://api.telegram.org/bot${token}/${method}`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(params), redirect: 'error' });
+  const body = await res.json();
+  return body?.ok === true ? body.result : null;
+}
+const readConfigFile = () => { try { return JSON.parse(readFileSync(join(process.env.HOME || '', '.openclaw', 'openclaw.json'), 'utf8')); } catch { return null; } };
+const hashPin = (pin, salt) => scryptSync(String(pin), salt, 32, { N: 16384, r: 8, p: 1 });
+
+export function createPinStore({ path = PIN_FILE, now = () => Date.now() } = {}) {
+  const load = () => { try { return JSON.parse(readFileSync(path, 'utf8')); } catch { return {}; } };
+  const save = data => { const tmp = `${path}.${process.pid}.tmp`; writeFileSync(tmp, JSON.stringify(data, null, 1), { mode: 0o600 }); renameSync(tmp, path); };
+  return {
+    has: id => Boolean(load()[String(id)]?.hash),
+    lockedUntil: id => load()[String(id)]?.lockedUntil ?? 0,
+    // Returns 'ok' | 'wrong' | 'locked' | 'no_pin'. Failures persist, so a restart doesn't reset the lockout.
+    check(id, pin) {
+      const data = load(), rec = data[String(id)];
+      if (!rec?.hash) return 'no_pin';
+      if ((rec.lockedUntil ?? 0) > now()) return 'locked';
+      const ok = PIN_RE.test(String(pin)) && timingSafeEqual(hashPin(pin, Buffer.from(rec.salt, 'hex')), Buffer.from(rec.hash, 'hex'));
+      if (ok) { rec.failures = 0; rec.lockedUntil = 0; save(data); return 'ok'; }
+      rec.failures = (rec.failures ?? 0) + 1;
+      if (rec.failures >= MAX_FAILURES) { rec.lockedUntil = now() + LOCK_MS; rec.failures = 0; }
+      save(data);
+      return rec.lockedUntil > now() ? 'locked' : 'wrong';
+    },
+    set(id, pin) {
+      const data = load(), salt = randomBytes(16);
+      data[String(id)] = { salt: salt.toString('hex'), hash: hashPin(pin, salt).toString('hex'), setAt: new Date(now()).toISOString(), failures: 0, lockedUntil: 0 };
+      save(data);
+    },
+    reset(id) { const data = load(); const had = Boolean(data[String(id)]); delete data[String(id)]; save(data); return had; },
+  };
+}
+
+// 11D (Darren 2026-10-28): entering the PIN continues the job by itself. A request that needs the PIN waits for
+// it (up to waitMs) instead of failing and needing a second request.
+export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThis.fetch, now = () => Date.now(), waitMs = 180_000, sleep = ms => new Promise(r => setTimeout(r, ms)), state = { pending: new Map(), expecting: new Map(), grants: new Map() } } = {}) {
+  const { pending, expecting, grants } = state; // pending: ownerId -> [{ chatId, purpose, expires }]; expecting: ownerId -> setup/verify
+  const lastText = state.lastText ?? (state.lastText = new Map()); // chat:topic -> the owner's latest request there (for Send again)
+  const retries = state.retries ?? (state.retries = new Map()); // retry id -> { chatId, threadId, owners, text, expires }
+  const rejectButtons = state.rejectButtons ?? (state.rejectButtons = new Map()); // button id -> one recipient and one request
+  const requestStates = state.requestStates ?? (state.requestStates = new Map()); // request id -> pending/rejected
+  // A verified PIN unlocks that owner for 5 minutes in every chat (Darren 2026-10-28: entering it once must be enough).
+  const grantFor = (_chatId, owners) => {
+    const o = owners.find(o => (grants.get(String(o)) ?? 0) > now()) ?? null;
+    if (o) grants.set(String(o), now() + GRANT_TTL_MS); // sliding: each use extends the unlock
+    return o;
+  };
+  const lastPrompt = state.lastPrompt ?? (state.lastPrompt = new Map()); // L3: at most one PIN prompt per owner every 3 minutes
+  // #445A (Darren 2026-11-03, 'Set it up'): a request that timed out waiting for the PIN is kept for 2 hours, so a
+  // late PIN continues it by itself instead of asking the owner to send it again.
+  const resumable = state.resumable ?? (state.resumable = new Map()); // ownerId -> [{ chatId, threadId, text, expires }]
+
+  async function require({ chatId, owners, purpose, targetName, targetUrl, threadId = null }, cfg) {
+    const owner = grantFor(String(chatId), owners);
+    if (owner) return owner;
+    if (!owners.length) throw Error('OWNER_PIN_UNAVAILABLE: neither Darren nor Fio can be verified here (for an anonymous admin, an owner must be an admin of this group). Ask them to turn off Remain Anonymous.');
+    const token = botToken(cfg);
+    let needsSetup=false, prompted=false, noticeId=null;
+    const requestId=randomBytes(8).toString('hex');
+    requestStates.set(requestId,{status:'pending',expires:now()+PENDING_TTL_MS});
+    for (const ownerId of owners) {
+      const list=(pending.get(ownerId)??[]).filter(p=>p.expires>now());
+      const fresh=!(pending.get(ownerId)??[]).some(p=>p.expires>now()&&p.chatId===String(chatId)&&p.purpose===purpose);
+      const recent=(lastPrompt.get(ownerId)??0)>now()-PROMPT_GAP_MS;
+      let prompt=null;
+      const setup=!pins.has(ownerId);needsSetup ||= setup;
+      if(fresh&&!recent&&token){
+        let source=lastText.get(topicKey(chatId,threadId));
+        const allowed=source&&source.expires>now()&&(owners.includes(source.senderId)||source.senderId===ANONYMOUS_ADMIN_ID);
+        if(allowed&&!source.chatName&&String(source.chatId).startsWith('-')){
+          const chatInfo=await botCall(fetchImpl,token,'getChat',{chat_id:String(source.chatId)}).catch(()=>null);
+          const title=safeText(chatInfo?.title,160);
+          if(title){source={...source,chatName:title};lastText.set(topicKey(chatId,threadId),source);}
+        }
+        prompt=allowed?sourcePrompt({source,access:targetName??purpose,targetUrl,privatePeerId:botPeerId(token),setup}):null;
+        if(!prompt)throw Error('OWNER_PIN_PROVENANCE_UNAVAILABLE: the original request, source location or direct Telegram link could not be verified, so no PIN prompt was sent and nothing was read.');
+      }
+      list.push({id:requestId,chatId:String(chatId),purpose,expires:now()+PENDING_TTL_MS});pending.set(ownerId,list);
+      const prior=expecting.get(ownerId), requestIds=new Set(prior?.expires>now()?prior.requestIds:[]);requestIds.add(requestId);
+      expecting.set(ownerId,{setup:setup||(prior?.setup===true&&prior.expires>now()),expires:now()+PENDING_TTL_MS,requestIds});
+      if(prompt){
+        const rejectId=randomBytes(8).toString('hex');
+        rejectButtons.set(rejectId,{ownerId:String(ownerId),recipientChatId:String(ownerId),requestId,expires:now()+PENDING_TTL_MS});
+        prompted=true;lastPrompt.set(ownerId,now());
+        await botCall(fetchImpl,token,'sendMessage',{chat_id:ownerId,disable_notification:false,disable_web_page_preview:true,...prompt,
+          reply_markup:{inline_keyboard:[[{text:'Reject',callback_data:`${RETRY_NAMESPACE}:x:${rejectId}`}]]}}).catch(()=>null);
+      }
+    }
+    // Tell the group what Alfred is waiting for; the PIN itself is only ever asked for privately.
+    if(prompted&&token&&waitMs>0&&String(chatId).startsWith('-'))noticeId=(await botCall(fetchImpl,token,'sendMessage',{chat_id:String(chatId),...threadParam(threadId),disable_web_page_preview:true,
+      text:'🔐 Waiting for the owner’s PIN in their private chat with Alfred. This continues automatically once it’s entered (up to 3 minutes).'}).catch(()=>null))?.message_id??null;
+    for(const deadline=now()+waitMs;now()<deadline;){
+      await sleep(1000);
+      if(requestStates.get(requestId)?.status==='rejected'){
+        if(noticeId&&token)await botCall(fetchImpl,token,'editMessageText',{chat_id:String(chatId),message_id:noticeId,text:'PIN request rejected. Nothing was read.',disable_web_page_preview:true}).catch(()=>null);
+        requestStates.delete(requestId);
+        throw Error('OWNER_PIN_REJECTED: the recipient rejected this history request, so nothing was read.');
+      }
+      const granted=grantFor(String(chatId),owners);
+      if(granted){requestStates.delete(requestId);return granted;}
+    }
+    if(waitMs>0){
+      const last=lastText.get(topicKey(String(chatId),threadId));
+      const text=last&&last.expires>now()&&(owners.includes(last.senderId)||last.senderId===ANONYMOUS_ADMIN_ID)?last.text:null;
+      for(const ownerId of owners){
+        const list=(resumable.get(ownerId)??[]).filter(r=>r.expires>now()&&!(r.chatId===String(chatId)&&String(r.threadId??'')===String(threadId??'')));
+        list.push({chatId:String(chatId),threadId,text,purpose:accessName(targetName??purpose),expires:now()+LATE_ATTEMPT_MS});resumable.set(ownerId,list);
+      }
+      const button=await timedOut({chatId:String(chatId),threadId,owners,noticeId},cfg);
+      requestStates.delete(requestId);
+      throw Error(`OWNER_PIN_TIMEOUT: no PIN was entered within 3 minutes, so nothing was read. The chat already shows "${TIMEOUT_TEXT}"${button?' with a Send again button':''}. Reply with exactly these words and nothing else: PIN timed out.${button?' Tap Send again to retry.':''} Do not explain, apologise or describe what was not done.`);
+    }
+    throw Error(needsSetup?'OWNER_PIN_NOT_SET: I sent private PIN setup instructions. Reply there in plain language, then retry here.':'OWNER_PIN_REQUIRED: I asked for your PIN privately. Reply there, then retry this request. Never accept a PIN in this group.');
+  }
+
+  // Replace the waiting notice with the one-line timeout and, when the owner's request is known, a Send again button.
+  // Returns true when a button was shown. Never throws: the tool error above is what the model sees.
+  async function timedOut({ chatId, threadId, owners, noticeId }, cfg) {
+    const token = botToken(cfg);
+    if (!token || !String(chatId).startsWith('-')) return false;
+    sweep();
+    const last = lastText.get(topicKey(chatId, threadId));
+    const usable = last && last.expires > now() && (owners.includes(last.senderId) || last.senderId === ANONYMOUS_ADMIN_ID);
+    let reply_markup;
+    if (usable) {
+      const id = randomBytes(4).toString('hex');
+      retries.set(id, { chatId: String(chatId), threadId, owners: [...owners], text: last.text, expires: now() + RETRY_TTL_MS });
+      reply_markup = { inline_keyboard: [[{ text: 'Send again', callback_data: `${RETRY_NAMESPACE}:r:${id}` }]] };
+    }
+    const body = { chat_id: String(chatId), text: TIMEOUT_TEXT, disable_web_page_preview: true, ...(reply_markup ? { reply_markup } : {}) };
+    const edited = noticeId ? await botCall(fetchImpl, token, 'editMessageText', { ...body, message_id: noticeId }).catch(() => null) : null;
+    if (!edited) await botCall(fetchImpl, token, 'sendMessage', { ...body, ...threadParam(threadId) }).catch(() => null);
+    return Boolean(reply_markup);
+  }
+  function sweep() {
+    for (const [k, v] of lastText) if (v.expires <= now()) lastText.delete(k);
+    for (const [k, v] of retries) if (v.expires <= now()) retries.delete(k);
+    for (const [k, v] of rejectButtons) if (v.expires <= now()) rejectButtons.delete(k);
+    for (const [k, v] of requestStates) if (v.expires <= now()) requestStates.delete(k);
+  }
+  /** message_received: remember an owner's latest request per chat and topic, so a timeout can offer Send again. */
+  function noteInbound({ chatId, threadId, senderId, senderName, text, messageId, chatName, topicName }) {
+    senderId = String(senderId ?? ''); text = String(text ?? '').trim();
+    chatId=String(chatId??'');messageId=String(messageId??'');chatName=safeText(chatName,160);topicName=safeText(topicName,160);
+    if (!/^-?[1-9]\d*$/.test(chatId) || !/^\d+$/.test(messageId) || !text || ATTEMPT_RE.test(text) || /^\/(set)?pin\b/i.test(text) || !(OWNER_NAMES.has(senderId) || senderId === ANONYMOUS_ADMIN_ID)) return false;
+    sweep();
+    lastText.set(topicKey(chatId, threadId), { text: text.slice(0, 4000), senderId, senderName:safeText(senderName,80), chatId, threadId, messageId, chatName, topicName, expires: now() + LAST_TEXT_TTL_MS });
+    return true;
+  }
+  /** Send again tap: one use per button, owners only, same chat. Returns the text to resubmit or a reason. */
+  function retryTap({ id, senderId, chatId }) {
+    sweep();
+    const r = retries.get(String(id ?? ''));
+    if (!r) return { reason: 'expired' };
+    if (!OWNER_NAMES.has(String(senderId ?? ''))) return { reason: 'denied' };
+    if (String(chatId ?? '') !== r.chatId) return { reason: 'expired' };
+    retries.delete(String(id));
+    return { text: r.text };
+  }
+
+  /** Reject tap: bound to one owner, their private chat, and one waiting request. */
+  function rejectTap({ id, senderId, chatId }) {
+    sweep();
+    const button=rejectButtons.get(String(id??''));
+    if(!button)return {reason:'expired'};
+    if(String(senderId??'')!==button.ownerId||String(chatId??'')!==button.recipientChatId)return {reason:'denied'};
+    rejectButtons.delete(String(id));
+    const request=requestStates.get(button.requestId);
+    if(!request||request.status!=='pending')return {reason:'expired'};
+    request.status='rejected';
+    const list=(pending.get(button.ownerId)??[]).filter(p=>p.id!==button.requestId&&p.expires>now());
+    if(list.length)pending.set(button.ownerId,list);else pending.delete(button.ownerId);
+    const expected=expecting.get(button.ownerId);
+    if(expected?.requestIds){expected.requestIds.delete(button.requestId);if(!expected.requestIds.size)expecting.delete(button.ownerId);}
+    return {ok:true};
+  }
+
+  // Called by the /pin command handler (outside the AI). Grants every request this owner has pending.
+  function enterPin(ownerId, pin) {
+    ownerId = String(ownerId);
+    if (!OWNER_NAMES.has(ownerId)) return { ok: false, reason: 'not_owner' };
+    const result = pins.check(ownerId, pin);
+    if (result !== 'ok') return { ok: false, reason: result };
+    const open = (pending.get(ownerId) ?? []).filter(p => p.expires > now());
+    pending.delete(ownerId);
+    for(const p of open)requestStates.delete(p.id);
+    grants.set(ownerId, now() + GRANT_TTL_MS);
+    return { ok: true, unlocked: open.map(p => p.purpose) };
+  }
+
+  // #434A: digits sent after the PIN window closed. Checked by code, never passed to the model.
+  function lateAttempt(ownerId,t){
+    if(!ATTEMPT_RE.test(t)||(lastPrompt.get(ownerId)??0)<=now()-LATE_ATTEMPT_MS)return null;
+    if(!PIN_RE.test(t))return {text:'That isn’t a 6 digit PIN, so it wasn’t checked. Nothing was read. I deleted your PIN message.'};
+    if(!pins.has(ownerId))return {text:'That PIN request had expired, so no PIN was saved. Send your request again. I deleted your PIN message.'};
+    const r=enterPin(ownerId,t);
+    if(r.ok){
+      const resume=(resumable.get(ownerId)??[]).filter(x=>x.expires>now());resumable.delete(ownerId);
+      if(resume.length)return {text:'PIN accepted. Alfred is continuing your request now. I deleted your PIN message.',resume};
+      return {text:'PIN accepted. The request that asked for it had already timed out, so send it again; no new PIN is needed for 60 minutes. I deleted your PIN message.'};
+    }
+    return {text:(r.reason==='locked'?'Too many attempts. Try again in 15 minutes.':'That PIN did not match.')+' I deleted your PIN message.'};
+  }
+
+  function privateReply(ownerId,text){
+    ownerId=String(ownerId);const e=expecting.get(ownerId);
+    if(!e||e.expires<=now())return lateAttempt(ownerId,String(text??'').trim());
+    if(/^cancel$/i.test(text.trim())){expecting.delete(ownerId);pending.delete(ownerId);return {text:'PIN request cancelled.'};}
+    // #434A: wrong-length digits are a mistyped PIN: remove them too, without counting a failure.
+    if(ATTEMPT_RE.test(text.trim())&&!PIN_RE.test(text.trim()))return {text:'That isn’t a 6 digit PIN, so it wasn’t checked. Please try again privately. I deleted your PIN message.'};
+    // L2: anything that isn't a PIN goes to Alfred as a normal message; never swallow or delete it.
+    if(!PIN_RE.test(text.trim()))return null;
+    const wasSetup=e.setup;
+    if(e.setup){pins.set(ownerId,text.trim());e.setup=false;}
+    const r=enterPin(ownerId,text.trim());
+    if(r.ok){
+      expecting.delete(ownerId);
+      // #445A: requests that already timed out (the wait is 3 minutes, the PIN window 10) are continued too.
+      const resume=(resumable.get(ownerId)??[]).filter(x=>x.expires>now());resumable.delete(ownerId);
+      const waiting=r.unlocked.length||resume.length?' Alfred is continuing your request now.':'';
+      return {text:(wasSetup?'Your PIN is set.':'PIN accepted.')+waiting+' I deleted your PIN message.',...(resume.length?{resume}:{})};
+    }
+    return {text:r.reason==='locked'?'Too many attempts. Try again in 15 minutes.':'That PIN did not match. Please try again privately.'};
+  }
+  return { require, enterPin, grantFor, pins, privateReply, noteInbound, retryTap, rejectTap };
+}
+
+// Shared across add-on reloads in the same gateway process, so a reload never wipes a fresh PIN unlock.
+const SHARED_STATE = (globalThis[Symbol.for('alfred.safety-guardrails.ownerAuthState')] ??= { pending: new Map(), expecting: new Map(), grants: new Map(), lastPrompt: new Map() });
+export const ownerAuth = createOwnerAuth({ state: SHARED_STATE });
+
+// Owners who could be behind a request: the named owner, or for an anonymous admin, owner admins of the group.
+// Groups can hide their admin list from bots, so when the bot sees no owner admin, ask each owner's own
+// Telegram account (read-only) whether they are an admin or creator there.
+export async function candidateOwners(requester, chatId, cfg, { fetchImpl = globalThis.fetch, roleOf } = {}) {
+  requester = String(requester);
+  if (OWNER_NAMES.has(requester)) return [requester];
+  if (requester !== ANONYMOUS_ADMIN_ID || !String(chatId).startsWith('-')) return [];
+  const token = botToken(cfg);
+  const admins = token ? await botCall(fetchImpl, token, 'getChatAdministrators', { chat_id: String(chatId) }).catch(() => null) : null;
+  const seen = (admins ?? []).map(a => String(a?.user?.id)).filter(id => OWNER_NAMES.has(id));
+  if (seen.length) return seen;
+  roleOf ??= async (ownerId, groupId) => (await import('./group-inventory.mjs')).ownerRoleIn(ownerId, groupId);
+  const roles = await Promise.all([...OWNER_NAMES.keys()].map(async id => [id, await roleOf(id, String(chatId)).catch(() => 'none')]));
+  return roles.filter(([, role]) => role === 'creator' || role === 'admin').map(([id]) => id);
+}
+
+export async function requireOwnerCode({ requester, chatId, purpose, targetName, targetUrl, threadId = null }, cfg, auth = ownerAuth, deps = {}) {
+  const owners = await candidateOwners(requester, chatId, cfg, deps);
+  return auth.require({ chatId, owners, purpose, targetName, targetUrl, threadId }, cfg);
+}
+
+// Current-group reads: named users read as themselves; anonymous admins must prove which owner they are.
+export async function effectiveRequester(bound, cfg, auth = ownerAuth, deps = {}) {
+  if (String(bound.senderId) !== ANONYMOUS_ADMIN_ID) return bound.senderId;
+  return requireOwnerCode({ requester: bound.senderId, chatId: bound.chatId, threadId: bound.threadId ?? null, purpose: 'reading this group’s history (anonymous admin)' }, cfg, auth, deps);
+}
+
+/** The Send again button (#398A): re-submits the owner's request through OpenClaw's button hook; no model sees the tap. */
+export function makeRetryHandler({ auth = ownerAuth } = {}) {
+  return async ctx => {
+    const [op, id] = String(ctx?.callback?.payload ?? '').split(':');
+    if (!['r','x'].includes(op) || !id) return { handled: false };
+    const chatId = String(ctx?.callbackMessage?.chatId ?? ctx?.conversationId ?? '').replace(/^(telegram:)?(group:|user:|chat:)?/, '').split(':')[0];
+    if(op==='x'){
+      const rejected=auth.rejectTap({id,senderId:ctx?.senderId,chatId});
+      if(rejected.reason==='denied'){await ctx.respond?.reply?.({text:'This Reject button is not for you.'});return {handled:true};}
+      if(rejected.reason==='expired'){await ctx.respond?.editMessage?.({text:'This history request is no longer waiting.'}).catch(()=>{});return {handled:true};}
+      await ctx.respond?.editMessage?.({text:'Rejected. Nothing was read.'}).catch(()=>{});
+      return {handled:true};
+    }
+    const r = auth.retryTap({ id, senderId: ctx?.senderId, chatId });
+    if (r.reason === 'denied') { await ctx.respond?.reply?.({ text: 'Only Darren or Fio can send this again.' }); return { handled: true }; }
+    if (r.reason === 'expired') { await ctx.respond?.editMessage?.({ text: `${TIMEOUT_TEXT} This button has expired; send your request again.` }).catch(() => {}); return { handled: true }; }
+    await ctx.respond?.editMessage?.({ text: '🔁 Sent again. Alfred will ask for your PIN privately.' }).catch(() => {});
+    return { handled: true, submitText: r.text };
+  };
+}
+
+const isPrivate = ctx => /^agent:main:telegram:direct:\d+$/.test(ctx.sessionKey ?? '') || (ctx.from && ctx.to && String(ctx.from).replace(/\D/g, '') === String(ctx.senderId));
+
+// /pin and /setpin: handled by this code only. Replies never repeat the PIN.
+export function makePinCommands({ auth = ownerAuth } = {}) {
+  const pinCmd = {
+    name: 'pin', description: 'Enter your Alfred PIN (private chat only)', acceptsArgs: true, requireAuth: false,
+    handler: async ctx => {
+      const sender = String(ctx.senderId ?? '');
+      if (!OWNER_NAMES.has(sender)) return { text: 'PINs are only for Alfred’s owners for now.' };
+      if (!isPrivate(ctx)) return { text: '⚠️ Never type your PIN in a group. Delete that message now, and consider changing your PIN with /setpin in your private chat with Alfred.' };
+      const r = auth.enterPin(sender, String(ctx.args ?? '').trim());
+      if (r.ok) return { text: r.unlocked.length ? `✅ PIN accepted. Alfred is continuing: ${r.unlocked.join('; ')}. Delete your /pin message.` : '✅ PIN accepted, but nothing was waiting for it. Delete your /pin message.' };
+      if (r.reason === 'no_pin') return { text: 'You haven’t set a PIN yet. Send /setpin followed by a 6 to 12 digit PIN.' };
+      if (r.reason === 'locked') return { text: '🔒 Too many wrong PINs. PIN entry is locked for 15 minutes.' };
+      return { text: '❌ Wrong PIN.' };
+    },
+  };
+  const setCmd = {
+    name: 'setpin', description: 'Set or change your Alfred PIN (private chat only)', acceptsArgs: true, requireAuth: false,
+    handler: async ctx => {
+      const sender = String(ctx.senderId ?? '');
+      if (!OWNER_NAMES.has(sender)) return { text: 'PINs are only for Alfred’s owners for now.' };
+      if (!isPrivate(ctx)) return { text: '⚠️ Never set your PIN in a group. Delete that message now and set a new PIN in your private chat with Alfred.' };
+      const parts = String(ctx.args ?? '').trim().split(/\s+/).filter(Boolean);
+      if (auth.pins.has(sender)) {
+        if (parts.length !== 2) return { text: 'To change your PIN, send /setpin followed by your old PIN and your new PIN.' };
+        const check = auth.pins.check(sender, parts[0]);
+        if (check === 'locked') return { text: '🔒 Too many wrong PINs. Locked for 15 minutes.' };
+        if (check !== 'ok') return { text: '❌ Old PIN is wrong.' };
+        parts.shift();
+      }
+      if (parts.length !== 1 || !PIN_RE.test(parts[0])) return { text: 'A PIN is 6 to 12 digits. Send /setpin followed by your new PIN.' };
+      auth.pins.set(sender, parts[0]);
+      return { text: '✅ PIN saved. Delete your /setpin message now. If you forget it, it can only be reset from Terminal on the Mac mini.' };
+    },
+  };
+  return [pinCmd, setCmd];
+}
+
+/** #445A: re-run a request that timed out waiting for the PIN, through that chat's normal Alfred session queue. */
+export const resumeSessionKey = ({ chatId, threadId }) => String(chatId).startsWith('-')
+  ? `agent:main:telegram:group:${chatId}${threadId != null && String(threadId) !== '' ? `:topic:${threadId}` : ''}`
+  : `agent:main:telegram:direct:${chatId}`;
+export const resumeText = ({ text, purpose }, ownerId) => `[PIN verified by code] ${OWNER_NAMES.get(String(ownerId)) ?? 'The owner'} entered the PIN privately, so owner history access is unlocked for 60 minutes. ` +
+  `The request below timed out while it waited for the PIN. Continue it now and answer in this chat; do not ask for the PIN or for the request again.\n` +
+  (text ? `Request: “${safeText(text, 1000)}”` : `Request needed access to: ${accessName(purpose)}`);
+async function resumeInSession(api, r, ownerId) {
+  const sys = api?.runtime?.system;
+  if (typeof sys?.enqueueSessionEvent !== 'function' || typeof sys?.captureSessionEventTarget !== 'function') return false;
+  const sessionKey = resumeSessionKey(r);
+  const expectedTarget = await sys.captureSessionEventTarget('main', sessionKey);
+  const receipt = sys.enqueueSessionEvent(resumeText(r, ownerId), { agentId: 'main', sessionKey, contextKey: `sgpin-resume:${sessionKey}:${Date.now()}`, expectedTarget });
+  const accepted = await receipt?.accepted;
+  if (accepted?.ok !== true) api.logger?.warn?.(`[safety-guardrails] PIN resume refused for ${sessionKey}: ${accepted?.error ?? 'unknown'}`);
+  return accepted?.ok === true;
+}
+
+export function registerOwnerCode(api, deps) {
+  const auth=deps?.auth??ownerAuth;
+  api.on?.('reply_dispatch',async(event,ctx)=>{
+    const n=event?.ctx, id=String(n?.SenderId??'');
+    if(event.isTailDispatch||n?.InboundAccessAuthorized!==true||n?.SenderIsBot===true||n?.IsBot===true||!OWNER_NAMES.has(id)||n?.AccountId!=='default'||(n.OriginatingChannel??n.Surface??n.Provider)!=='telegram'||n.SessionKey!==`agent:main:telegram:direct:${id}`||event.sessionKey&&event.sessionKey!==n.SessionKey)return;
+    const raw=[n.BodyForCommands,n.RawBody,n.Body].find(v=>typeof v==='string')??'';
+    const response=auth.privateReply(id,raw);if(!response)return;
+    // Delete the owner's PIN message right away (bots may delete incoming private messages). The hook's api.config
+    // may not carry the bot token, so fall back to the config file. Never claim a deletion that didn't happen.
+    const fetchImpl=deps?.fetchImpl??globalThis.fetch,mid=Number(n?.MessageSid);
+    const tok=botToken(api.config)??botToken(deps?.readConfig?deps.readConfig():readConfigFile());
+    const notDeleted=()=>tok&&botCall(fetchImpl,tok,'sendMessage',{chat_id:id,text:'⚠️ I couldn’t delete your PIN message. Please delete it yourself now.'}).catch(()=>null);
+    // P7 (Darren 2026-10-28): don't delete the PIN message; rewrite it (through the owner's own account) to say
+    // whether it worked and what happens next. If that fails, delete it; if that fails too, say so.
+    const del=()=>{if(tok&&Number.isSafeInteger(mid))botCall(fetchImpl,tok,'deleteMessage',{chat_id:id,message_id:mid}).then(ok=>{if(!ok)notDeleted();}).catch(()=>notDeleted());else notDeleted();};
+    const summary=String(response.text??'').replace(' I deleted your PIN message.','').trim();
+    const edit=deps?.editOwnPinMessage??(async(o,h,t)=>(await import('./group-inventory.mjs')).editOwnPinMessage(o,h,t,{timeoutMs:15_000}));
+    // #164A (Darren 2026-10-28, Parroting Spam): when the PIN message itself now shows the status, Alfred must not
+    // repeat it as a second bot message. Reply only when the rewrite failed. The grant is already active, so waiting
+    // on the rewrite never delays the unlocked request.
+    const edited=await Promise.resolve(edit(id,createHash('sha256').update(raw.trim()).digest('hex'),`🔐 ${summary}`)).then(ok=>ok===true,()=>false);
+    if(!edited)del();
+    // Claim before agent dispatch: no model call or AI transcript for this PIN.
+    const {resume,...reply}=response;
+    const queuedFinal=edited?false:ctx.dispatcher.sendFinalReply({...reply,text:summary});
+    ctx.recordProcessed?.('completed',{reason:'private_pin_handled_by_code'});ctx.markIdle?.('message_completed');
+    // #445A: continue each timed-out request in its own chat, after this PIN turn is closed. Never claim it if refused.
+    if(resume?.length){
+      const run=deps?.resumeRequest??(r=>resumeInSession(api,r,id));
+      setTimeout(()=>{for(const r of resume)Promise.resolve().then(()=>run(r)).then(ok=>ok===true,()=>false).then(ok=>{
+        if(!ok&&tok)botCall(fetchImpl,tok,'sendMessage',{chat_id:id,text:'⚠️ PIN accepted, but I couldn’t restart your earlier request by itself. Please send it again.'}).catch(()=>null);});},0);
+    }
+    return {handled:true,queuedFinal,counts:{tool:0,block:0,final:queuedFinal?1:0}};
+  },{priority:10000,eligibleDispatchKinds:['agent']});
+  // #398A: remember each owner request so a PIN timeout can offer Send again; the tap re-submits that exact text.
+  api.on?.('message_received',(event,ctx)=>{
+    if((ctx?.channelId??event?.channel)!=='telegram')return;
+    const chatId=String(ctx?.conversationId??event?.conversationId??'').replace(/^(telegram:)?(group:|user:|chat:)?/,'').split(':')[0];
+    const metadata=event?.metadata??{};
+    const direct=!String(chatId).startsWith('-');
+    auth.noteInbound({chatId,threadId:event?.threadId??metadata.threadId??null,senderId:event?.senderId??metadata.senderId??ctx?.senderId,
+      senderName:event?.senderName??event?.sender?.displayName??metadata.senderName??ctx?.senderName,text:event?.content,
+      messageId:event?.messageId??metadata.messageId??ctx?.messageId,chatName:metadata.channelName??(direct?'Private chat with Alfred':null),topicName:metadata.topicName});
+  });
+  if(typeof api.registerInteractiveHandler==='function')api.registerInteractiveHandler({channel:'telegram',namespace:RETRY_NAMESPACE,handler:makeRetryHandler({auth})});
+  else api.logger?.warn?.('[safety-guardrails] registerInteractiveHandler unavailable: PIN Send again button not registered');
+  if (typeof api.registerCommand !== 'function') { api.logger?.warn?.('[safety-guardrails] registerCommand unavailable: /pin and /setpin not registered'); return; }
+  for (const cmd of makePinCommands(deps)) api.registerCommand(cmd);
+}
+
+// Recovery (Terminal on the Mac mini only): node owner-code.mjs reset darren|fio
+if (process.argv[1] === fileURLToPath(import.meta.url) && process.argv[2] === 'reset') {
+  const who = String(process.argv[3] ?? '').toLowerCase();
+  const id = [...OWNER_NAMES].find(([, n]) => n.toLowerCase() === who)?.[0];
+  if (!id) { console.error('Usage: node owner-code.mjs reset darren|fio'); process.exitCode = 1; }
+  else console.log(createPinStore().reset(id) ? `PIN for ${OWNER_NAMES.get(id)} removed. They can set a new one with /setpin.` : `${OWNER_NAMES.get(id)} had no PIN.`);
+}

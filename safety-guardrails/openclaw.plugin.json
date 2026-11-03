@@ -1,0 +1,20 @@
+{
+  "id": "safety-guardrails",
+  "name": "Safety Guardrails",
+  "description": "Safety rules and message routing guardrails for Fiorella & Darren",
+  "version": "1.0.0",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {}
+  },
+  "contracts": {
+    "tools": [
+      "telegram_source_history",
+      "telegram_account_history",
+      "telegram_link_read",
+      "telegram_group_inventory",
+      "reminder_list"
+    ]
+  }
+}

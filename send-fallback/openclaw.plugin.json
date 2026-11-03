@@ -1,0 +1,16 @@
+{
+  "id": "send-fallback",
+  "name": "Send Fallback (Case-A delivery guard)",
+  "description": "If a turn ends with a final assistant answer but the agent made zero message(action=send) calls to the source chat (Case A silence), relay that final text once. No double-post, no model re-run.",
+  "version": "1.0.0",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "enabled": { "type": "boolean" },
+      "dryRun": { "type": "boolean" },
+      "onlyTopics": { "type": "array", "items": { "type": "string" } },
+      "sentinels": { "type": "array", "items": { "type": "string" } }
+    }
+  }
+}

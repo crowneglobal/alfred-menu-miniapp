@@ -1,0 +1,18 @@
+{
+  "id": "outbound-spam-guard",
+  "name": "Outbound Spam Guard (addressed-only gate)",
+  "description": "Cancels unsolicited outbound sends via the message_sending pre-send hook. Allows a send only if Alfred was @mentioned or commanded in that thread within a recent window, or the thread is allowlisted (rate-capped). Fail-open on error.",
+  "version": "1.0.0",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false,
+    "properties": {
+      "enabled": { "type": "boolean" },
+      "dryRun": { "type": "boolean" },
+      "windowMinutes": { "type": "number" },
+      "rateLimitPerHour": { "type": "number" },
+      "allowlistThreads": { "type": "array", "items": { "type": "string" } },
+      "onlyChannels": { "type": "array", "items": { "type": "string" } }
+    }
+  }
+}

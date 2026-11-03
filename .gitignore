@@ -1,0 +1,16 @@
+# Runtime state, logs and backups stay out of git; only add-on source is tracked.
+node_modules/
+openclaw-mem0/
+*.jsonl
+*.log
+*.bak*
+*.orig
+*.patch
+*.pre-*
+.c7-backup-*/
+__pycache__/
+config.json
+owner-pins.json
+group-inventory/
+*.tmp
+.DS_Store

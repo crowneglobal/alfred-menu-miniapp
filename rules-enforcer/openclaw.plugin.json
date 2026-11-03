@@ -1,0 +1,9 @@
+{
+  "id": "rules-enforcer",
+  "name": "Rules Enforcer",
+  "description": "Detects #Rules hashtag in messages, saves to TOOLS.md, and forwards to the Rules group automatically — no AI involvement needed.",
+  "configSchema": {
+    "type": "object",
+    "additionalProperties": false
+  }
+}

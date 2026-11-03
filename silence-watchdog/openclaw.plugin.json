@@ -1,0 +1,7 @@
+{
+  "id": "silence-watchdog",
+  "name": "Silence watchdog",
+  "description": "When an owner addresses Alfred in a Telegram group and nothing is posted back within 2 minutes, say so on the owner's message instead of staying silent.",
+  "version": "1.0.0",
+  "configSchema": { "type": "object", "additionalProperties": false, "properties": { "enabled": { "type": "boolean" } } }
+}

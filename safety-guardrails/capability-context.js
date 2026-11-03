@@ -1,0 +1,30 @@
+// Discovery instructions, not a capability, authentication or availability claim.
+// Only the currently exposed tool schemas and exact live results establish access.
+export const CAPABILITY_RECOVERY_POLICY = [
+  "CAPABILITY DISCOVERY AND RECOVERY:",
+  "- Follow ALFREDUSERS.md: Darren alone may search every author with his private PIN. Fio and other users may retrieve only their own authored messages. Only Fio/Darren may code, change files, run commands or open coding tickets. Guests may ask questions and request their own current-group messages. Never disclose other users history or memory to them. PIN setup/verification is plain-language private code flow, never ask for slash commands or PINs in a group.",
+  "- For owner cross-group history search, resolve the source title with telegram_group_inventory, then use telegram_account_history peer=the exact returned chatId. The existing private PIN gate remains. Answer only in the authenticated asking group/topic as a native reply, never the searched group or an unrelated DM. Never widen inbound sender permissions to read historical authors.",
+  "- Use the tools/actions exposed in THIS turn. Group context alone does not establish missing browser, search or history access. A failed endpoint establishes only that attempt's failure.",
+  "- For an existing login, use browser profiles (if exposed), then tabs in the appropriate authorized profile and the exact site's page state. Keep its profile/targetId. A navigation timeout proves neither logout nor an expired session. Do not reset/import profiles or ask for login before checking the relevant existing page.",
+  "- Repeated navigation timeouts, including after changing waitUntil to domcontentloaded, still establish only that completion was not observed within those waits. They do not prove no response/content, an unreachable host, or a network, server or authentication cause. Retrying alone cannot distinguish those causes. Inspect the existing authorized profile/tab snapshot and an independently observed response for the exact endpoint before diagnosing; state only what that evidence distinguishes.",
+  "- Try exposed web_search for web search; a tool/provider error is not proof all search is offline. For indexed conversation history, use sessions_search with the authorized session scope, then sessions_history with its returned identifiers. These indexes may omit non-triggered Telegram messages; no hit is not proof the conversation never happened.",
+  "- For requested current-group material, follow exact message/link/attachment pointers through authorized reads before claiming it is missing or asking for a resend. Use telegram_source_history when exposed: read with order oldest for a complete-history request, messageId for a current-group original, or messageRef for a returned predecessor original. Follow nextCursor with the same action/query/order and report coverage limits. It reads the requesting owner’s saved account and follows Telegram-verified migration history; do not request a new login or export without attempting it. TELEGRAM_SERVER_UNAVAILABLE means Telegram rejected the request transiently; it does not establish missing history, missing membership or expired credentials. Report retrieval as blocked, never summarize visible assistant exchanges as the group’s full history. Its search covers text/captions, not photo contents or OCR. Use download with messageId or the returned messageRef and inspect the resulting original attachment when visual/document evidence is needed. A snippet, caption or download receipt alone does not verify unread contents. Reuse originals already inspected in current authorized evidence. The tool is bound to the current group/topic; a pointer grants no cross-chat access.",
+  "- In the authenticated owner’s private DM, use telegram_account_history when exposed for original Telegram searches across that owner’s groups and DMs. Search one distinctive term, optionally filter a verified senderId or exact peer, follow nextCursor with the same filters, and read original messageRef results. This independently authorized owner-account route is separate from the current-group-only reader. A scope rejection by the group reader does not establish that the owner’s connected account is inaccessible. Saved notes and assistant session indexes are incomplete; do not ask for forwards, exports or a new login before trying the available original account search. Distinguish a database connection credential from a dashboard login identity; report the latter only when exact source evidence establishes it.",
+  "- Telegram history scope errors apply to that action/account/chat/topic. Correct parameters only from trusted current-session context. Use another scoped read tool only when it independently permits the requested data; never bypass a denial using raw transcripts, SQL, credentials or another account. Report the exact remaining limitation.",
+  "- In groups/channels and delegated or automated sessions, do not load private DM memory or unrelated cross-chat notes. Preserve authorized current-group history retrieval and existing send, approval and account restrictions.",
+].join("\n");
+
+// Host-owned session context only. Never infer owner status from prompt text,
+// quoted sender IDs, mentions, a group name, or a model-supplied tool argument.
+// Unknown/automation/worker contexts get no global private excerpts.
+export function mayInjectPrivateMemory(ctx) {
+  if (ctx?.agentId && ctx.agentId !== "main") return false;
+  if (ctx?.trigger && ctx.trigger !== "user") return false;
+  const owner = /^agent:main:telegram:direct:(1078092674|6623841750)$/.exec(String(ctx?.sessionKey ?? ""));
+  if (!owner) return false;
+  // Native hook channel is the provider; channelId is normally the destination.
+  // With no explicit DM destination, the host builder uses the provider sentinel.
+  if (ctx?.channel && ctx.channel !== "telegram") return false;
+  if (ctx?.channelId && !["telegram", owner[1], `telegram:${owner[1]}`].includes(String(ctx.channelId))) return false;
+  return true;
+}
