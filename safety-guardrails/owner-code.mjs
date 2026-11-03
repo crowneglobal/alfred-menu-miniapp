@@ -55,7 +55,14 @@ const sourcePrompt = ({ source, access, targetUrl, privatePeerId, setup }) => {
   if (!link || !safeText(source.text) || !safeText(source.chatName)) return null;
   const topic = safeText(source.topicName) || (source.threadId != null && Number(source.threadId) > 1 ? `Topic ${Number(source.threadId)}` : '');
   const location = topic ? `${safeText(source.chatName)} › ${topic}` : safeText(source.chatName);
-  const target = shortName(access || source.chatName), targetLink = safeTelegramUrl(targetUrl) || link;
+  // The owner asked for the chat/group name in ordinary history prompts. `access`
+  // is the internal purpose (for example, "reading all authors in this group")
+  // and was incorrectly shown as though it were the group name. A cross-group
+  // linked-message read supplies an explicit target URL and may name that linked
+  // chat; every other route names the verified source chat that made the request.
+  const explicitTarget = safeTelegramUrl(targetUrl);
+  const target = shortName(explicitTarget ? (access || source.chatName) : source.chatName);
+  const targetLink = explicitTarget || link;
   const requester = safeText(source.senderName, 80) || OWNER_NAMES.get(String(source.senderId)) || 'Requestor';
   const instruction = setup
     ? 'To keep your history private, pick a PIN of 6 to 12 numbers and just send it to me as your next message.'

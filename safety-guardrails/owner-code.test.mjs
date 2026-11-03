@@ -67,7 +67,8 @@ test('search everything waits for /pin in the private chat, then runs once per g
     assert.match(prompt.text, /Request: “Find the original website request”/);
     assert.match(prompt.text, /Source: <a href="[^"]+">History Requests/);
     assert.match(prompt.text, /href="https:\/\/t\.me\/c\/3977652388\/122"/);
-    assert.match(prompt.text, /^Darren needs to review message history in <a href="https:\/\/t\.me\/c\/3977652388\/122">search everything for &quot;peterbilt&quot;<\/a> please type your 6 digit pin\./);
+    assert.match(prompt.text, /^Darren needs to review message history in <a href="https:\/\/t\.me\/c\/3977652388\/122">History Requests<\/a> please type your 6 digit pin\./);
+    assert.doesNotMatch(prompt.text, />search everything for/, 'the internal access purpose is never presented as the group name');
     assert.doesNotMatch(prompt.text, /What.s your PIN|next private message|continues on its own/);
     assert.match((await t.pin.handler(inGroup(DARREN, '482913'))).text, /Never type your PIN in a group/);
     assert.equal(runs.length, 0);
@@ -112,6 +113,7 @@ test('production-shaped group metadata resolves the chat title and preserves an 
     assert.match(prompt.text, /Source: <a href="[^"]+">Linked History Group › Topic 628/);
     assert.match(prompt.text, /href="https:\/\/t\.me\/c\/3977652388\/628\/122"/);
     assert.match(prompt.text, /Request: “Find the original website request”/);
+    assert.match(prompt.text, /^Darren needs to review message history in <a href="https:\/\/t\.me\/c\/3977652388\/628\/122">Linked History Group<\/a> please type your 6 digit pin\./);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
