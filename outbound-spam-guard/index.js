@@ -50,6 +50,26 @@ function hook4DedupRecord(channel, conv, threadId, content, now = Date.now()) {
 // Rules + shared addressing state live in ./rules.js. dryRun logs only.
 // ============================================================
 
+// #449A (DRO 2026-11-03): the coding bridge's own bug card is a standalone post, not a swipe-reply (432A), and the owner
+// often addresses it as "Forge", which this guard does not read as addressing Alfred. The bridge lists each card in process
+// while it sends it (446A); a post matching one of those cards (same chat, same topic, same first line) is the bridge's
+// answer to an owner request, not unsolicited. A model or payload cannot add to that list.
+const BRIDGE_STANDALONE = Symbol.for("alfred.coding-bridge.standalone-sends");
+const cardHead = (text) => String(text ?? "").split("\n").map((l) => l.replace(/\s+/g, " ").trim()).find(Boolean) ?? "";
+const cardThread = (v) => (v == null || String(v) === "" || String(v) === "1") ? null : String(v);
+export function bridgeStandaloneCard({ conv, threadId, content }) {
+  const sends = globalThis[BRIDGE_STANDALONE];
+  if (!(sends instanceof Set) || !sends.size) return false;
+  const head = cardHead(content);
+  if (!head) return false;
+  for (const card of sends) {
+    if (String(card?.chatId ?? "") !== String(conv ?? "")) continue;
+    if (cardThread(card.threadId) !== cardThread(threadId)) continue;
+    if (cardHead(card.text) === head) return true;
+  }
+  return false;
+}
+
 export function register(api) {
   // HOOK 1: message_received (observer). Records when an inbound ADDRESSES Alfred
   // (any of Darren's detectable triggers) so decide() treats a follow-up send as
@@ -719,12 +739,13 @@ export function register(api) {
         }
       }
 
-      const d = decide({
+      let d = decide({
         channel, conv, threadId, content,
         isReply, replyTo: replyToId, quoteText,
         probe: shadow,
         senderId: turnSender?.senderId ?? null,
       });
+      if (!d.allow && channel === "telegram" && bridgeStandaloneCard({ conv, threadId, content })) d = { ...d, allow: true, reason: "bridge_standalone_card" };
       logLine({
         event: d.allow ? "allow" : (shadow ? "announce_gate_detect" : "announce_gate_block"),
         via: "message_sending", reason: d.reason, channel, conv,
