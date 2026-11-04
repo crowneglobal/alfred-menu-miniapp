@@ -6,6 +6,7 @@ import { join } from 'node:path';
 import { createPinStore, createOwnerAuth, makePinCommands, requireOwnerCode, effectiveRequester, makeRetryHandler, registerOwnerCode, ANONYMOUS_ADMIN_ID, TIMEOUT_TEXT } from './owner-code.mjs';
 import { makeAccountHistoryFactory } from './account-history-tool.mjs';
 import { makeLinkReadFactory } from './link-read-tool.mjs';
+import { makeSourceHistoryFactory } from './source-history-tool.mjs';
 
 // #137A: test reads must never append fake senders to the real registered-search log.
 process.env.SAFETY_REGISTERED_SEARCH_LOG ??= join(mkdtempSync(join(tmpdir(), 'reg-log-')), 'log.jsonl');
@@ -79,6 +80,25 @@ test('search everything waits for /pin in the private chat, then runs once per g
     t.c.add(61 * 60_000);
     await assert.rejects(tool.execute('1', { action: 'search', query: 'gilberth' }), /OWNER_PIN_REQUIRED/);
   } finally { t.done(); }
+});
+
+test('current-group all-author producer sends the source group title, never its internal access purpose', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pin-')), c = clock(), calls = [];
+  try {
+    const pins = createPinStore({ path: join(dir, 'pins.json'), now: c.now });
+    pins.set(DARREN, '482913');
+    const auth = createOwnerAuth({ pins, fetchImpl: fakeBot(calls), now: c.now, waitMs: 0 });
+    noteSource(auth, { senderName: 'DRO', text: 'Alfred find my arrows emojis i posted a while back for asim here',
+      messageId: '85', chatName: 'Alfred DM Bot & Live History Requests' });
+    const nativeLoader = async () => ({ inspectAccount: () => ({ enabled: true, configured: true, accountId: 'default', token: '1675873115:fake', config: {} }) });
+    const tool = makeSourceHistoryFactory({ nativeLoader, codes: auth, createReader: async () => { throw Error('reader must not run before PIN'); } }).create(ctxFor(DARREN));
+    await assert.rejects(tool.execute('85', { action: 'search', query: 'arrows emojis' }), /OWNER_PIN_REQUIRED/);
+    const prompt = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === DARREN).params;
+    assert.match(prompt.text, /^DRO needs to review message history in <a href="https:\/\/t\.me\/c\/3977652388\/85">Alfred DM Bot &amp; Live<\/a> please type your 6 digit pin\./);
+    assert.match(prompt.text, /Request: “Alfred find my arrows emojis i posted a while back for asim here”/);
+    assert.doesNotMatch(prompt.text, /reading all authors in this|needs to read history in/);
+    assert.equal(prompt.reply_markup.inline_keyboard[0][0].text, 'Reject');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('private history requests keep their exact DM text and direct source link', async () => {
@@ -189,7 +209,7 @@ test('existing-PIN prompt uses the requestor and linked short target; Reject is 
     auth = createOwnerAuth({ pins, fetchImpl: fakeBot(calls), now: c.now, waitMs: 5_000, sleep });
     noteSource(auth, { senderName: 'DRO' });
     await assert.rejects(auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'opening linked history',
-      targetName: 'Alfred DM Bot & Live Extended', targetUrl: 'https://t.me/c/1674795562/1142/1281' }, cfg), /OWNER_PIN_REJECTED/);
+      targetGroupTitle: 'Alfred DM Bot & Live Extended', targetUrl: 'https://t.me/c/1674795562/1142/1281' }, cfg), /OWNER_PIN_REJECTED/);
     const prompt = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === DARREN).params;
     assert.match(prompt.text, /^DRO needs to review message history in <a href="https:\/\/t\.me\/c\/1674795562\/1142\/1281">Alfred DM Bot &amp; Live<\/a> please type your 6 digit pin\./);
     assert.equal(prompt.disable_notification, false);
@@ -502,7 +522,7 @@ test('#445A: a PIN entered after the wait ran out continues the timed-out reques
     noteSource(auth, { chatId: DARREN, messageId: '1086319', chatName: 'Private chat with Alfred', text: 'So find the link' });
     // The PIN digits themselves are never remembered as the owner's request.
     assert.equal(auth.noteInbound({ chatId: DARREN, senderId: DARREN, text: '482913', messageId: '1086320', chatName: 'Private chat with Alfred' }), false);
-    await assert.rejects(auth.require({ chatId: DARREN, owners: [DARREN], purpose: 'p', targetName: 'your private chat' }, cfg), /OWNER_PIN_TIMEOUT/);
+    await assert.rejects(auth.require({ chatId: DARREN, owners: [DARREN], purpose: 'p', targetGroupTitle: 'your private chat' }, cfg), /OWNER_PIN_TIMEOUT/);
     // Inside the 10-minute PIN window but after the 3-minute wait.
     c.add(2 * 60_000);
     const r = auth.privateReply(DARREN, '482913');

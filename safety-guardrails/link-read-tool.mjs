@@ -62,7 +62,7 @@ export function makeLinkReadFactory({ run = runFixedSource, fetchImpl, codes = o
           const sameGroup = link.chatId === String(bound.chatId), anonymous = String(bound.senderId) === ANONYMOUS_ADMIN_ID;
           const ownerLevel = !sameGroup && (OWNER_NAMES.has(String(bound.senderId)) || anonymous);
           const codeDeps = { fetchImpl: fetchImpl ?? globalThis.fetch };
-          const requester = ownerLevel ? await requireOwnerCode({ requester: bound.senderId, chatId: bound.chatId, threadId: bound.threadId ?? null, purpose: `opening the linked message ${args.url}`, targetName: linkedGroup.title || link.chatId, targetUrl: args.url }, cfg, codes, codeDeps)
+          const requester = ownerLevel ? await requireOwnerCode({ requester: bound.senderId, chatId: bound.chatId, threadId: bound.threadId ?? null, purpose: `opening the linked message ${args.url}`, targetGroupTitle: linkedGroup.title, targetUrl: args.url }, cfg, codes, codeDeps)
             : sameGroup && anonymous ? await effectiveRequester(bound, cfg, codes, codeDeps) : bound.senderId;
           ctx.assertInvocationCurrent();
           notifyDarren(cfg, logRegisteredUse({ senderId: requester, chatId: link.chatId, threadId: link.threadId, tool: TOOL_NAME, action: 'read', url: args.url }), { fetchImpl: fetchImpl ?? globalThis.fetch }).catch(() => {});

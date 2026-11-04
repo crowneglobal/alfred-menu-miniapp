@@ -50,18 +50,17 @@ const sourceUrl = ({ chatId, threadId, messageId }, privatePeerId = null) => {
 };
 const safeTelegramUrl = value => /^(?:https:\/\/)?t\.me\/c\/\d{5,}\/\d+(?:\/\d+)?\/?(?:\?.*)?$/.test(String(value ?? '').trim())
   ? String(value).trim().replace(/^t\.me\//, 'https://t.me/') : null;
-const sourcePrompt = ({ source, access, targetUrl, privatePeerId, setup }) => {
+const sourcePrompt = ({ source, targetGroupTitle, targetUrl, privatePeerId, setup }) => {
   const link = sourceUrl(source, privatePeerId);
   if (!link || !safeText(source.text) || !safeText(source.chatName)) return null;
   const topic = safeText(source.topicName) || (source.threadId != null && Number(source.threadId) > 1 ? `Topic ${Number(source.threadId)}` : '');
   const location = topic ? `${safeText(source.chatName)} › ${topic}` : safeText(source.chatName);
-  // The owner asked for the chat/group name in ordinary history prompts. `access`
-  // is the internal purpose (for example, "reading all authors in this group")
-  // and was incorrectly shown as though it were the group name. A cross-group
-  // linked-message read supplies an explicit target URL and may name that linked
-  // chat; every other route names the verified source chat that made the request.
+  // The linked label is always a verified Telegram group title. Internal access
+  // purposes (for example, "reading all authors in this group") never enter this
+  // formatter. Cross-group reads supply the title Telegram returned for the
+  // target; every other route uses the title of the requesting source group.
   const explicitTarget = safeTelegramUrl(targetUrl);
-  const target = shortName(explicitTarget ? (access || source.chatName) : source.chatName);
+  const target = shortName(explicitTarget ? targetGroupTitle : source.chatName);
   const targetLink = explicitTarget || link;
   const requester = safeText(source.senderName, 80) || OWNER_NAMES.get(String(source.senderId)) || 'Requestor';
   const instruction = setup
@@ -134,7 +133,7 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
   // late PIN continues it by itself instead of asking the owner to send it again.
   const resumable = state.resumable ?? (state.resumable = new Map()); // ownerId -> [{ chatId, threadId, text, expires }]
 
-  async function require({ chatId, owners, purpose, targetName, targetUrl, threadId = null }, cfg) {
+  async function require({ chatId, owners, purpose, targetGroupTitle, targetUrl, threadId = null }, cfg) {
     const owner = grantFor(String(chatId), owners);
     if (owner) return owner;
     if (!owners.length) throw Error('OWNER_PIN_UNAVAILABLE: neither Darren nor Fio can be verified here (for an anonymous admin, an owner must be an admin of this group). Ask them to turn off Remain Anonymous.');
@@ -156,7 +155,7 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
           const title=safeText(chatInfo?.title,160);
           if(title){source={...source,chatName:title};lastText.set(topicKey(chatId,threadId),source);}
         }
-        prompt=allowed?sourcePrompt({source,access:targetName??purpose,targetUrl,privatePeerId:botPeerId(token),setup}):null;
+        prompt=allowed?sourcePrompt({source,targetGroupTitle,targetUrl,privatePeerId:botPeerId(token),setup}):null;
         if(!prompt)throw Error('OWNER_PIN_PROVENANCE_UNAVAILABLE: the original request, source location or direct Telegram link could not be verified, so no PIN prompt was sent and nothing was read.');
       }
       list.push({id:requestId,chatId:String(chatId),purpose,expires:now()+PENDING_TTL_MS});pending.set(ownerId,list);
@@ -188,7 +187,7 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
       const text=last&&last.expires>now()&&(owners.includes(last.senderId)||last.senderId===ANONYMOUS_ADMIN_ID)?last.text:null;
       for(const ownerId of owners){
         const list=(resumable.get(ownerId)??[]).filter(r=>r.expires>now()&&!(r.chatId===String(chatId)&&String(r.threadId??'')===String(threadId??'')));
-        list.push({chatId:String(chatId),threadId,text,purpose:accessName(targetName??purpose),expires:now()+LATE_ATTEMPT_MS});resumable.set(ownerId,list);
+        list.push({chatId:String(chatId),threadId,text,purpose:accessName(purpose),expires:now()+LATE_ATTEMPT_MS});resumable.set(ownerId,list);
       }
       const button=await timedOut({chatId:String(chatId),threadId,owners,noticeId},cfg);
       requestStates.delete(requestId);
@@ -329,9 +328,9 @@ export async function candidateOwners(requester, chatId, cfg, { fetchImpl = glob
   return roles.filter(([, role]) => role === 'creator' || role === 'admin').map(([id]) => id);
 }
 
-export async function requireOwnerCode({ requester, chatId, purpose, targetName, targetUrl, threadId = null }, cfg, auth = ownerAuth, deps = {}) {
+export async function requireOwnerCode({ requester, chatId, purpose, targetGroupTitle, targetUrl, threadId = null }, cfg, auth = ownerAuth, deps = {}) {
   const owners = await candidateOwners(requester, chatId, cfg, deps);
-  return auth.require({ chatId, owners, purpose, targetName, targetUrl, threadId }, cfg);
+  return auth.require({ chatId, owners, purpose, targetGroupTitle, targetUrl, threadId }, cfg);
 }
 
 // Current-group reads: named users read as themselves; anonymous admins must prove which owner they are.
