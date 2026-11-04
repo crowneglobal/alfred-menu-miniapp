@@ -14,3 +14,8 @@ owner-pins.json
 group-inventory/
 *.tmp
 .DS_Store
+# Add-ons write their runtime state as JSON next to their code; only manifests are source.
+*.json
+!openclaw.plugin.json
+!package.json
+!package-lock.json
