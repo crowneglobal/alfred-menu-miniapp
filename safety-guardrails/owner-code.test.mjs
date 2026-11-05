@@ -54,7 +54,7 @@ test('setpin stores only a hash, private file, and refuses groups and non-owners
   } finally { t.done(); }
 });
 
-test('search everything waits for /pin in the private chat, then runs once per grant window', async () => {
+test('search everything launches the private PIN mini app from the group, then runs once per grant window', async () => {
   const t = setup(), runs = [];
   try {
     t.pins.set(DARREN, '482913');
@@ -62,15 +62,10 @@ test('search everything waits for /pin in the private chat, then runs once per g
     await assert.rejects(tool.execute('1', { action: 'search', query: 'peterbilt' }), /OWNER_PIN_REQUIRED/);
     assert.equal(runs.length, 0);
     const prompt = t.calls.find(c => c.method === 'sendMessage').params;
-    assert.equal(prompt.chat_id, DARREN); assert.doesNotMatch(prompt.text, /482913/, 'the prompt carries no secret');
-    assert.equal(prompt.disable_notification, false, 'private PIN prompt explicitly requests normal Telegram notification');
-    assert.equal(prompt.parse_mode, 'HTML');
-    assert.match(prompt.text, /Request: “Find the original website request”/);
-    assert.match(prompt.text, /Source: <a href="[^"]+">History Requests/);
-    assert.match(prompt.text, /href="https:\/\/t\.me\/c\/3977652388\/122"/);
-    assert.match(prompt.text, /^Darren needs to review message history in <a href="https:\/\/t\.me\/c\/3977652388\/122">History Requests<\/a> please type your 6 digit pin\./);
-    assert.doesNotMatch(prompt.text, />search everything for/, 'the internal access purpose is never presented as the group name');
-    assert.doesNotMatch(prompt.text, /What.s your PIN|next private message|continues on its own/);
+    assert.equal(prompt.chat_id, GROUP); assert.doesNotMatch(JSON.stringify(prompt), /482913/, 'the prompt carries no secret');
+    assert.equal(prompt.reply_parameters.message_id, 122);
+    assert.match(prompt.reply_markup.inline_keyboard[0][0].url, /^https:\/\/t\.me\/Alfred4bot\?start=pin_/);
+    assert.equal('web_app' in prompt.reply_markup.inline_keyboard[0][0], false, 'groups use Telegram URL deep links');
     assert.match((await t.pin.handler(inGroup(DARREN, '482913'))).text, /Never type your PIN in a group/);
     assert.equal(runs.length, 0);
     assert.match((await t.pin.handler(dm(DARREN, '000000'))).text, /Wrong PIN/);
@@ -93,11 +88,10 @@ test('current-group all-author producer sends the source group title, never its 
     const nativeLoader = async () => ({ inspectAccount: () => ({ enabled: true, configured: true, accountId: 'default', token: '1675873115:fake', config: {} }) });
     const tool = makeSourceHistoryFactory({ nativeLoader, codes: auth, createReader: async () => { throw Error('reader must not run before PIN'); } }).create(ctxFor(DARREN));
     await assert.rejects(tool.execute('85', { action: 'search', query: 'arrows emojis' }), /OWNER_PIN_REQUIRED/);
-    const prompt = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === DARREN).params;
-    assert.match(prompt.text, /^DRO needs to review message history in <a href="https:\/\/t\.me\/c\/3977652388\/85">Alfred DM Bot &amp; Live<\/a> please type your 6 digit pin\./);
-    assert.match(prompt.text, /Request: “Alfred find my arrows emojis i posted a while back for asim here”/);
+    const prompt = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === GROUP).params;
+    assert.equal(prompt.reply_parameters.message_id, 85);
+    assert.match(prompt.reply_markup.inline_keyboard[0][0].url, /^https:\/\/t\.me\/Alfred4bot\?start=pin_/);
     assert.doesNotMatch(prompt.text, /reading all authors in this|needs to read history in/);
-    assert.equal(prompt.reply_markup.inline_keyboard[0][0].text, 'Reject');
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -130,10 +124,8 @@ test('production-shaped group metadata resolves the chat title and preserves an 
     await assert.rejects(auth.require({ chatId: GROUP, threadId: 628, owners: [DARREN], purpose: 'testing history access' }, cfg), /OWNER_PIN_REQUIRED/);
     assert.deepEqual(calls.find(x => x.method === 'getChat').params, { chat_id: GROUP });
     const prompt = calls.find(x => x.method === 'sendMessage').params;
-    assert.match(prompt.text, /Source: <a href="[^"]+">Linked History Group › Topic 628/);
-    assert.match(prompt.text, /href="https:\/\/t\.me\/c\/3977652388\/628\/122"/);
-    assert.match(prompt.text, /Request: “Find the original website request”/);
-    assert.match(prompt.text, /^Darren needs to review message history in <a href="https:\/\/t\.me\/c\/3977652388\/628\/122">Linked History Group<\/a> please type your 6 digit pin\./);
+    assert.equal(prompt.message_thread_id,628);assert.equal(prompt.reply_parameters.message_id,122);
+    assert.match(prompt.reply_markup.inline_keyboard[0][0].url,/^https:\/\/t\.me\/Alfred4bot\?start=pin_/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -171,11 +163,9 @@ test('links: owners need the PIN, registered users read as themselves without on
     const run = async p => { runs.push(p); return { messages: [{ messageId: 5, chatId: '-1001754361256', senderId:p.scope.senderId, body: 'x' }] }; };
     const owner = makeLinkReadFactory({ fetchImpl: member, codes: t.auth, run }).create(ctxFor(DARREN));
     await assert.rejects(owner.execute('1', { url: 'https://t.me/c/1754361256/5' }), /OWNER_PIN_REQUIRED/);
-    const linkPrompt = t.calls.find(c => c.method === 'sendMessage').params.text;
-    assert.match(linkPrompt, /Request: “Find the original website request”/);
-    assert.match(linkPrompt, /Source: <a href="[^"]+">History Requests/);
-    assert.match(linkPrompt, /Source: <a href=/);
-    assert.match(linkPrompt, /Darren needs to review message history in <a href="https:\/\/t\.me\/c\/1754361256\/5">Linked History Group<\/a> please type your 6 digit pin\./);
+    const linkPrompt = t.calls.find(c => c.method === 'sendMessage').params;
+    assert.match(linkPrompt.reply_markup.inline_keyboard[0][0].url,/^https:\/\/t\.me\/Alfred4bot\?start=pin_/);
+    assert.doesNotMatch(JSON.stringify(linkPrompt),/482913/);
     const user = makeLinkReadFactory({ fetchImpl: member, codes: t.auth, run }).create(ctxFor('42'));
     await user.execute('1', { url: 'https://t.me/c/1754361256/5' });
     assert.equal(runs.length, 1); assert.equal(runs[0].scope.senderId, '42');
@@ -193,10 +183,9 @@ test('existing-PIN prompt uses the requestor and linked short target; Reject is 
       c.add(ms);
       if (tapped) return;
       tapped = true;
-      const prompt = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === DARREN).params;
-      const button = prompt.reply_markup.inline_keyboard[0][0];
-      payload = button.callback_data.slice('sgpin:'.length);
-      assert.equal(button.text, 'Reject');
+      const prompt = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === GROUP).params;
+      const challenge = new URL(prompt.reply_markup.inline_keyboard[0][0].url).searchParams.get('start').replace(/^pin_/,'');
+      payload = `x:${auth.openChallenge(challenge,DARREN).challenge.rejectId}`;
       const context = (senderId, chatId = DARREN) => ({ callback: { payload }, senderId, callbackMessage: { chatId },
         respond: { reply: async p => replies.push(p), editMessage: async p => edits.push(p) } });
       assert.deepEqual(await handler(context('42')), { handled: true }, 'another sender cannot reject it');
@@ -210,9 +199,8 @@ test('existing-PIN prompt uses the requestor and linked short target; Reject is 
     noteSource(auth, { senderName: 'DRO' });
     await assert.rejects(auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'opening linked history',
       targetGroupTitle: 'Alfred DM Bot & Live Extended', targetUrl: 'https://t.me/c/1674795562/1142/1281' }, cfg), /OWNER_PIN_REJECTED/);
-    const prompt = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === DARREN).params;
-    assert.match(prompt.text, /^DRO needs to review message history in <a href="https:\/\/t\.me\/c\/1674795562\/1142\/1281">Alfred DM Bot &amp; Live<\/a> please type your 6 digit pin\./);
-    assert.equal(prompt.disable_notification, false);
+    const prompt = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === GROUP).params;
+    assert.match(prompt.reply_markup.inline_keyboard[0][0].url,/^https:\/\/t\.me\/Alfred4bot\?start=pin_/);
     assert.equal(auth.grantFor(GROUP, [DARREN]), null, 'reject never grants access');
     assert.equal(calls.some(x => x.method === 'editMessageText' && x.params.text === 'PIN request rejected. Nothing was read.'), true);
     const stale = await handler({ callback: { payload }, senderId: DARREN, callbackMessage: { chatId: DARREN },
@@ -234,9 +222,10 @@ test('Reject clears only its matching request while another waiting request can 
     const second = auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'second history request' }, cfg);
     for(let i=0;i<10&&sleepers.length<2;i++)await new Promise(resolve=>setImmediate(resolve));
     assert.equal(sleepers.length, 2, 'both requests are independently waiting');
-    const prompt = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === DARREN).params;
-    const payload = prompt.reply_markup.inline_keyboard[0][0].callback_data.slice('sgpin:'.length);
-    assert.deepEqual(auth.rejectTap({ id: payload.split(':')[1], senderId: DARREN, chatId: DARREN }), { ok: true });
+    const prompt = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === GROUP).params;
+    const challenge=new URL(prompt.reply_markup.inline_keyboard[0][0].url).searchParams.get('start').replace(/^pin_/,'');
+    const rejectId=auth.openChallenge(challenge,DARREN).challenge.rejectId;
+    assert.deepEqual(auth.rejectTap({ id: rejectId, senderId: DARREN, chatId: DARREN }), { ok: true });
     assert.match(auth.privateReply(DARREN, '482913').text, /PIN accepted.*continuing/);
     for(const release of sleepers.splice(0))release();
     await assert.rejects(first, /OWNER_PIN_REJECTED/);
@@ -282,12 +271,10 @@ test('#398A: a PIN timeout is one line plus a Send again button that re-submits 
     handlers.message_received({ content: 'Alfred move all the history here over to Taller Medidor', senderId: DARREN, threadId: 7, messageId: '122', metadata: { channelName: 'History Requests', topicName: 'Taller Medidor' } }, { channelId: 'telegram', conversationId: `telegram:${GROUP}` });
     handlers.message_received({ content: '/pin 482913', senderId: DARREN, threadId: 7 }, { channelId: 'telegram', conversationId: `telegram:${GROUP}` });
     await assert.rejects(auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'p', threadId: 7 }, cfg), /OWNER_PIN_TIMEOUT.*exactly these words and nothing else: PIN timed out\. Tap Send again/);
-    const privatePrompt = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === DARREN).params;
-    assert.match(privatePrompt.text, /Request: “Alfred move all the history here over to Taller Medidor”/);
-    assert.match(privatePrompt.text, /Source: <a href="[^"]+">History Requests › Taller Medidor/);
-    assert.match(privatePrompt.text, /href="https:\/\/t\.me\/c\/3977652388\/7\/122"/);
     const notice = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === GROUP).params;
     assert.equal(notice.message_thread_id, 7, 'waiting notice lands in the request topic');
+    assert.equal(notice.reply_parameters.message_id,122,'launch is bound to the requesting message');
+    assert.match(notice.reply_markup.inline_keyboard[0][0].url,/^https:\/\/t\.me\/Alfred4bot\?start=pin_/);
     const edit = calls.find(x => x.method === 'editMessageText');
     assert.equal(edit.params.text, TIMEOUT_TEXT);
     assert.equal(edit.params.message_id, 1, 'the waiting notice itself becomes the timeout line');
@@ -346,8 +333,7 @@ test('11D: a request waits for the PIN and continues by itself once it is entere
     const owner = await auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'search everything for "peterbilt"' }, cfg);
     assert.equal(owner, DARREN);
     const sent = calls.filter(x => x.method === 'sendMessage').map(x => x.params.chat_id);
-    assert.deepEqual(sent, [DARREN, GROUP], 'private PIN prompt, then a waiting notice in the group');
-    assert.equal(calls.find(x => x.params.chat_id === DARREN).params.disable_notification, false, 'private PIN prompt requests a normal push notification');
+    assert.deepEqual(sent, [GROUP], 'the launch button stays on the exact group request');
     assert.doesNotMatch(calls.find(x => x.params.chat_id === GROUP).params.text, /\d{6}/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -461,7 +447,8 @@ test('L2/L3: normal private messages pass through while a PIN is awaited, and pr
     noteSource(auth, { chatId: DARREN, messageId: '88', chatName: 'Private chat with Alfred' });
     await assert.rejects(auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'a' }, cfg), /OWNER_PIN_REQUIRED/);
     await assert.rejects(auth.require({ chatId: DARREN, owners: [DARREN], purpose: 'b' }, cfg), /OWNER_PIN_REQUIRED/);
-    assert.equal(calls.filter(x => x.method === 'sendMessage' && x.params.chat_id === DARREN).length, 1, 'one prompt within 3 minutes');
+    assert.equal(calls.filter(x => x.method === 'sendMessage').length, 1, 'one prompt within 3 minutes');
+    assert.equal(calls.find(x => x.method === 'sendMessage').params.chat_id,GROUP);
     assert.equal(auth.privateReply(DARREN, 'Still running ?'), null, 'normal message is not swallowed');
     assert.match(auth.privateReply(DARREN, '482913').text, /PIN accepted/);
     c.add(50 * 60_000);

@@ -8,7 +8,8 @@ import { registerInstructionHandoff } from "./instruction-handoff.mjs";
 import { registerSourceHistory } from "./source-history-tool.mjs";
 import { registerAccountHistory } from "./account-history-tool.mjs";
 import { registerGroupInventory } from "./group-inventory-tool.mjs";
-import { registerOwnerCode } from "./owner-code.mjs";
+import { ownerAuth, registerOwnerCode } from "./owner-code.mjs";
+import { registerPinMiniApp } from "./pin-miniapp.mjs";
 import { registerLinkRead } from "./link-read-tool.mjs";
 import { registerVisualHandoff } from "./visual-handoff.mjs";
 import { registerReminderOrigin } from "./reminder-origin.mjs";
@@ -288,6 +289,7 @@ export function register(api) {
   registerAccountHistory(api);
   registerGroupInventory(api);
   registerOwnerCode(api);
+  registerPinMiniApp(api, { auth: ownerAuth });
   registerLinkRead(api);
   registerCapabilityCheck(api, { log: logGuard });
   registerCompletionCheck(api, { log: logGuard });
