@@ -406,15 +406,25 @@ export function isCommand(content, cfg) {
   return words.includes(first);
 }
 
+// Owner host command (#482A, 2026-11-06): an owner's slash command (/new, /reset,
+// /status ...) or the plain "New Session" reset phrase is answered by the OpenClaw
+// host itself ("✅ New session started."), so it addresses Alfred. Owner-only: a
+// guest or stranger typing "/new" still opens no window.
+const HOST_COMMAND_RE = /^\s*(?:\/[a-z][\w-]*(?:@\w+)?(?:\s|$)|new session\s*$)/i;
+export function isOwnerHostCommand(content, senderId, cfg) {
+  return isOwnerSender(cfg, senderId) && HOST_COMMAND_RE.test(String(content ?? ""));
+}
+
 // Full inbound-side trigger check. Returns the FIRST matching trigger reason, or
 // null if none (=> that inbound does not address Alfred). Triggers 5
 // (quote-reply-to-Alfred) and button-tap are NOT decidable here: reply/quote
 // context is not exposed on the message_received hook, and inline-button taps do
 // not reach plugin hooks (they are handled by the alfred4-code bot, which bypasses
 // this guard entirely). Both are reported as gaps rather than faked.
-export function detectTrigger({ content, conv, topicName }, cfg = readConfig()) {
+export function detectTrigger({ content, conv, topicName, senderId }, cfg = readConfig()) {
   try {
     if (detectAddressed(content)) return "name";
+    if (isOwnerHostCommand(content, senderId, cfg)) return "host_command";
     if (isCommand(content, cfg)) return "command";
     if (isExpenseTopic(topicName, cfg)) return "expense_topic";
     if (isDm(conv)) return "dm";
@@ -491,8 +501,8 @@ export function ownerQueueCardDedupContent({ channel, conv, threadId, content, r
 // intentionally narrower than detectTrigger (which also counts dm/expense-topic):
 // a message in a bridged guest topic that merely sits in an expense topic is NOT
 // "addressed to Alfred". Used to tag a parent message for the guest-sync check.
-export function isAddressedToAlfred(content, cfg = readConfig()) {
-  try { return detectAddressed(content) || isCommand(content, cfg); } catch { return false; }
+export function isAddressedToAlfred(content, cfg = readConfig(), senderId = null) {
+  try { return detectAddressed(content) || isCommand(content, cfg) || isOwnerHostCommand(content, senderId, cfg); } catch { return false; }
 }
 
 // Fix A (Sami msg 2325): the safety NET behind Fix B. B structurally stops the

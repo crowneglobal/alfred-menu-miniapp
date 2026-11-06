@@ -87,8 +87,8 @@ export function register(api) {
     // same parser so both sides produce an identical bare thread key.
     const conv = parseTarget(ctx?.conversationId || event?.conversationId || "").conv;
     const topicName = event?.metadata?.topicName ?? null;
-    const trigger = detectTrigger({ content: event?.content, conv, topicName });
     const senderId = event?.senderId ?? ctx?.senderId ?? null;
+    const trigger = detectTrigger({ content: event?.content, conv, topicName, senderId });
     const recordKey = threadKey(channel, conv, event?.threadId);
     // Inbound receipt (Sami msg 2367): structured proof-of-delivery at the earliest point
     // this extension can observe an inbound. msgId + chat + thread + sender + ISO ts (logLine
@@ -168,7 +168,7 @@ export function register(api) {
         { channel, conv, messageId },
         {
           hasStar: hasGuestSyncMarker(event?.content),
-          addressed: isAddressedToAlfred(event?.content) || ownerBridgeIn,
+          addressed: isAddressedToAlfred(event?.content, cfg, senderId) || ownerBridgeIn,
           isCommand: isCommand(event?.content, cfg),
           synthetic: syntheticIn,
           ownerBridge: ownerBridgeIn,
