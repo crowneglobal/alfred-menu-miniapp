@@ -29,6 +29,11 @@ function hook4DedupCheck(channel, conv, threadId, content, now = Date.now()) {
   if (prev != null && now - prev < HOOK4_DEDUP_TTL_MS) return { isDup: true, key: k, ageMs: now - prev };
   return { isDup: false, key: k, ageMs: null };
 }
+/** What a send IS for duplicate purposes: body, attached media, and the message it swipe-replies to. */
+export function hook4DedupKeyContent({ dedupContent, mediaRefs = [], replyToId }) {
+  const replyKey = String(replyToId ?? "");
+  return (mediaRefs.length ? `${dedupContent}\u0000media:${mediaRefs.join("\u0000")}` : dedupContent) + (replyKey ? `\u0000reply:${replyKey}` : "");
+}
 function hook4DedupRecord(channel, conv, threadId, content, now = Date.now()) {
   const k = hook4DedupKey(channel, conv, threadId, content);
   hook4DedupSeen.set(k, now);
@@ -627,7 +632,11 @@ export function register(api) {
       // (DRO 2026-11-01, Flowers group -1001951789044: tree photos blocked as a duplicate of the caption sent 5 s earlier).
       const mediaRefs = [event?.metadata?.mediaUrls, event?.mediaUrls, event?.metadata?.mediaUrl, event?.mediaUrl, event?.media, event?.file]
         .flat().filter(Boolean).map(m => typeof m === "string" ? m : (m.url ?? m.path ?? m.fileId ?? JSON.stringify(m)));
-      const dedupKeyContent = mediaRefs.length ? `${dedupContent}\u0000media:${mediaRefs.join("\u0000")}` : dedupContent;
+      // A swipe-reply is part of what a send is too (DRO 2026-11-05, Banking Web 796–800): the loose-post guard cancels an
+      // unquoted group post and re-sends the same text quoting its message; that quoted copy is the rescue, not a repeat.
+      // 26 of 27 rescues on 2026-11-05/06 were blocked here as duplicates and those answers were lost.
+      const dedupKeyContent = hook4DedupKeyContent({ dedupContent, mediaRefs,
+        replyToId: event?.metadata?.replyToId ?? event?.metadata?.replyToMessageId ?? event?.metadata?.reply_to_id ?? event?.replyToId });
       const h4 = hook4DedupCheck(channel, conv, threadId, dedupKeyContent);
       // Reserve only once this guard admits transport. Unknown network outcomes
       // retain the conservative reservation; a policy denial reserves nothing.
