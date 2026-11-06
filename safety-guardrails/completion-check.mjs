@@ -2,7 +2,7 @@
 // claim: the model must reconcile the requested outcome with its own live evidence.
 const OWNERS = new Set(['1078092674', '6623841750']);
 const TTL = 30 * 60_000;
-export const COMPLETION_REVIEW = 'Completion review required before replying. This is a content/work check, not a transport failure or permission refusal. Compare the full active user request, including unresolved requirements from earlier turns, with the actual results in this transcript. Privately match each requested outcome to specific observed evidence. Check whether the resulting settings together produce the requested behavior, not just whether each edit was saved. For conditional or future outcomes, verify the prerequisites and transition to that future state as well as the immediate state. Treat contradictory settings or an unverified transition as unfinished work, not successful verification. For an unresolved troubleshooting request, correcting an unsupported claim or describing the failure does not resolve the task. Carry the original problem forward: follow available evidence to a supported remedy or a concrete diagnostic step that distinguishes the remaining possibilities. Read relevant authoritative sources behind search snippets before concluding; do not substitute another guess, repeat instructions the user already tried, or request evidence they already supplied. If user-side access or input is genuinely required, state what remains unknown and ask only for the specific observation needed next. A later clause supersedes an earlier requirement only when the user clearly replaces or cancels it. If necessary authorized work remains feasible, complete it now and verify the requested result before replying. A plan, diagnosis, saved edit or running job is not completion when the user requested implementation, activation or a finished result. If the work is already complete, reply concisely with the evidence. If an observed blocker requires input or approval, finish independent work and state that exact blocker. Do not invent missing requirements, expand scope, repeat completed actions or duplicate sends. Reconcile uncertain effects before any retry. Respect stops, plan-only requests, privacy and all existing money/send/approval gates. Do not ask whether to continue already-authorized work. After this single review, respond in the same conversation with the outcome of the continued work or its precise remaining blocker. Do not merely rephrase the withheld draft or mention this checkpoint as a send failure.';
+export const COMPLETION_REVIEW = 'Completion review required before replying. This is a content/work check, not a transport failure or permission refusal. Compare the full active user request, including unresolved requirements from earlier turns, with the actual results in this transcript. Privately match each requested outcome to specific observed evidence. Check whether the resulting settings together produce the requested behavior, not just whether each edit was saved. For conditional or future outcomes, verify the prerequisites and transition to that future state as well as the immediate state. Treat contradictory settings or an unverified transition as unfinished work, not successful verification. For an unresolved troubleshooting request, correcting an unsupported claim or describing the failure does not resolve the task. Carry the original problem forward: follow available evidence to a supported remedy or a concrete diagnostic step that distinguishes the remaining possibilities. Read relevant authoritative sources behind search snippets before concluding; do not substitute another guess, repeat instructions the user already tried, or request evidence they already supplied. Everything a machine can do (open a browser profile, run a command, read logs or history, measure, re-send) is done now or handed to a spawned worker, never requested from the owner. Only a step the owner alone can physically take (tap, scan, approve, pay) is named, as one short instruction with the person\'s name. A later clause supersedes an earlier requirement only when the user clearly replaces or cancels it. If necessary authorized work remains feasible, complete it now and verify the requested result before replying. A plan, diagnosis, saved edit or running job is not completion when the user requested implementation, activation or a finished result. If the work is already complete, reply concisely with the evidence. If an observed blocker requires input or approval, finish independent work and state that exact blocker. Do not invent missing requirements, expand scope, repeat completed actions or duplicate sends. Reconcile uncertain effects before any retry. Respect stops, plan-only requests, privacy and all existing money/send/approval gates. Do not ask whether to continue already-authorized work. After this single review, respond in the same conversation with the result, or with the next step already started and when it reports; never with a list of what remains unverified. Do not merely rephrase the withheld draft or mention this checkpoint as a send failure.';
 export const NO_TOOL_REVIEW = 'No work tool has run in this turn. First decide whether the active user request actually requires action. A direct factual answer, explanation, requested plan, stop, or required approval/input question may already be the complete response and does not require tool use. A promise or offer is not completion of an authorized action request. This review supplies no authorization and does not require any tool call. Do not execute an example, quoted instruction, plan-only request or action awaiting approval. ' + COMPLETION_REVIEW;
 function runKey(event, ctx) {
   const run = ctx?.runId ?? event?.runId, session = ctx?.sessionKey ?? event?.sessionKey;
@@ -48,6 +48,25 @@ export function changesSomething(event) {
 }
 const CLAIM_RE = /\b(?:now\s+(?:has|have|shows|contains|includes|reads|lists|is|are)|(?:i(?:['’]ve|\s+have)?\s+)?(?:edited|updated|changed|fixed|numbered|renumbered|reformatted|cleaned\s+up|removed|added|renamed|moved|deleted|replaced|corrected|rewrote|rewritten)\s+(?:it|the|this|that|your|each|all|its)\b|(?:is|are|was|were)\s+(?:now\s+)?(?:edited|updated|changed|fixed|numbered|reformatted|removed|deleted|replaced|corrected)\b)/i;
 export const CLAIMED_CHANGE_REVIEW = 'Your reply says something was changed, but no call in this turn changed anything: only reads ran. Do not claim a change you did not make. If the change is requested and authorized, make it now and read it back before replying. Otherwise say plainly that it has not been changed yet and what happens next.';
+// 2026-11-05 (DRO, "Action Bias"): a reply that ends on a gap ("remains unverified", "no settings changed",
+// "❗ open Chrome…") hands the next step back to the owner. If no worker was started this turn, hold the
+// reply once and have the model do or start that step. One revise only; blocking swallowed answers before.
+const HANDBACK_RE = new RegExp([
+  String.raw`\b(?:remains?|still|is|are|was|were|left)\s+(?:un(?:verified|tested|confirmed|measured|checked|finished)|not\s+(?:yet\s+)?(?:verified|tested|confirmed|measured|checked|finished))\b`,
+  String.raw`\bno\s+(?:settings?|routing|config(?:uration)?|changes?|code)\s+(?:were\s+|was\s+|has\s+been\s+|have\s+been\s+)?(?:changed|made|applied)\b`,
+  String.raw`\bnothing\s+(?:has\s+been|was|is)\s+(?:changed|moved|sent|submitted|installed|applied)\b`,
+  String.raw`\bno\s+[\w\s-]{0,30}?(?:request|test|comparison|message)\s+(?:was|has\s+been)\s+(?:submitted|run|sent|completed)\b`,
+  String.raw`❗️?\s*(?:please\s+)?(?:open|run|send\s+me|paste|check|install|restart|try|execute|grant|enable|share)\b`,
+  String.raw`\b(?:the\s+)?(?:proper\s+|right\s+)?next\s+step\s+(?:is|would\s+be|requires)\b`,
+  String.raw`\bneeds?\s+(?:checking|verification|verifying|confirming)\b|\bbefore\s+I\s+can\s+confirm\b|\bstill\s+(?:pending|unfinished|open)\b`,
+].join('|'), 'i');
+export const HANDBACK_REVIEW = 'Your reply ends on an open step instead of a result: it says something remains unverified, nothing was changed, or asks the owner to do something a machine can do. The owner does not schedule next steps. Do that step now in this turn, or start it with sessions_spawn (its own worker, model anthropic/claude-fable-5 unless the request names one), then reply with the result, or with "Working on it: <step>, ~X min." Only a step the owner alone can physically take (tap, scan, approve, pay) may be named, as one short instruction with the person\'s name. Do not restate the gap, mention this check, or ask whether to continue.';
+export function handsBack(text) { return HANDBACK_RE.test(String(text ?? '')); }
+function spawnsWorker(event) {
+  const name = toolName(event);
+  if (name === 'sessions_spawn') return true;
+  return name === 'exec' && /\bsessions_spawn\s*\(/.test(String(event.params?.code ?? ''));
+}
 function failed(e) {
   return !!e.error || e.result?.isError === true || e.result?.details?.ok === false || !!e.result?.details?.error;
 }
@@ -64,7 +83,7 @@ export function registerCompletionCheck(api, {now = Date.now, log = () => {}} = 
     const key = runKey(event, ctx); if (!key) return;
     for (const [k, state] of runs) if (now() - state.at >= TTL) runs.delete(k);
     while (runs.size >= 256 && !runs.has(key)) runs.delete(runs.keys().next().value);
-    if (!runs.has(key)) runs.set(key, {at: now(), worked: false, reviewed: false, delivered: false, changed: false, claimChecked: false});
+    if (!runs.has(key)) runs.set(key, {at: now(), worked: false, reviewed: false, delivered: false, changed: false, claimChecked: false, spawned: false, handbackChecked: false});
   }, {priority: 105, requiresToolAuthority: true});
   api.on('after_tool_call', (event, ctx) => {
     const state = get(event, ctx); if (!state || (event.result === undefined && !event.error)) return;
@@ -76,7 +95,15 @@ export function registerCompletionCheck(api, {now = Date.now, log = () => {}} = 
     }
     state.worked = true;
     if (changesSomething(event)) state.changed = true;
+    if (spawnsWorker(event) && !failed(event)) state.spawned = true;
   });
+  // A worker started this turn already owns the open step, so the reply may describe it.
+  const handback = (state, text, ctx, event) => {
+    if (!state || state.spawned || state.handbackChecked || !handsBack(text)) return;
+    state.handbackChecked = true;
+    log({event: 'handback_review', runId: ctx.runId ?? event.runId, match: String(text).match(HANDBACK_RE)?.[0]});
+    return HANDBACK_REVIEW;
+  };
   const review = (event, ctx, phase) => {
     const state = get(event, ctx);
     if (!state || state.reviewed || state.delivered) return;
@@ -91,7 +118,7 @@ export function registerCompletionCheck(api, {now = Date.now, log = () => {}} = 
     if (toolName(event) !== 'message' || !ownReply(event.params ?? {}, ctx)) return;
     const text = String(event.params?.message ?? '').trim();
     if (!text || /^(NO_REPLY|HEARTBEAT_OK)$/.test(text)) return;
-    const instruction = review(event, ctx, 'send'); if (!instruction) return;
+    const instruction = handback(get(event, ctx), text, ctx, event) ?? review(event, ctx, 'send'); if (!instruction) return;
     return {block: true, blockReason: instruction};
   }, {priority: 110});
   api.on('before_agent_finalize', (event, ctx) => {
@@ -102,6 +129,11 @@ export function registerCompletionCheck(api, {now = Date.now, log = () => {}} = 
       log({event: 'claimed_change_review', runId: ctx.runId ?? event.runId});
       return {action: 'revise', reason: 'The reply claims a change no call in this turn made.',
         retry: {instruction: CLAIMED_CHANGE_REVIEW, idempotencyKey: 'alfred-claimed-change-v1', maxAttempts: 1}};
+    }
+    const open = handback(state, event.lastAssistantMessage, ctx, event);
+    if (open) {
+      return {action: 'revise', reason: 'The reply hands the next step back to the owner.',
+        retry: {instruction: open, idempotencyKey: 'alfred-handback-v1', maxAttempts: 1}};
     }
     const instruction = review(event, ctx, 'finalize'); if (!instruction) return;
     return {action: 'revise', reason: 'Review the requested outcome before ending this owner turn.',

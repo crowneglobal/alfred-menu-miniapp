@@ -39,3 +39,35 @@ test('a plain answer with no claim after a read is not flagged as a false change
   const out = h.finalize('The digest lists 15 of the 41 blocked messages.');
   assert.notEqual(out?.retry?.idempotencyKey, 'alfred-claimed-change-v1');
 });
+
+// 2026-11-05 (DRO, "Action Bias"): replies that end on a gap are revised once unless a worker was started.
+import { handsBack, HANDBACK_REVIEW } from './completion-check.mjs';
+const SPAWN = "return await sessions_spawn({task:'measure the Telegram edit delay', model:'anthropic/claude-fable-5'});";
+test('a worked turn that ends on "remains unverified" is revised with the hand-back review', () => {
+  const h = harness();
+  h.tool(READ);
+  const r = h.finalize('Reported activation and 0.49-second test. Fresh Telegram end-to-end timing remains unverified.');
+  assert.equal(r?.retry?.idempotencyKey, 'alfred-handback-v1');
+  assert.equal(h.logs.find(l => l.event === 'handback_review')?.match, 'remains unverified');
+});
+test('asking the owner to open Chrome is a hand-back; "Darren, tap the button" is not', () => {
+  assert.equal(handsBack('No transcription request was submitted and no settings changed.\n\n❗️Open Chrome with your existing Telegram Web session so I can inspect it.'), true);
+  assert.equal(handsBack('Live. Tested with a 29s voice note: 0.49s. Darren, tap the button and tell me what you see.'), false);
+  assert.equal(handsBack('Working on it: measuring the Telegram edit delay, ~3 min.'), false);
+});
+test('the same gap after a worker was started this turn passes through', () => {
+  const h = harness();
+  h.tool(SPAWN);
+  const r = h.finalize('Next: Telegram end-to-end timing, worker started, ~3 min. Visible-edit delay remains unmeasured until it reports.');
+  assert.notEqual(r?.retry?.idempotencyKey, 'alfred-handback-v1');
+  assert.equal(h.logs.some(l => l.event === 'handback_review'), false);
+});
+test('a hand-back in an explicit group send is held once, then not again', () => {
+  const hooks = {}, logs = [];
+  registerCompletionCheck({ on: (name, fn) => { hooks[name] = fn; } }, { log: entry => logs.push(entry) });
+  hooks.before_prompt_build({}, ctx);
+  hooks.after_tool_call({ toolName: 'exec', params: { code: READ }, result: { ok: true } }, ctx);
+  const send = () => hooks.before_tool_call({ toolName: 'message', params: { action: 'send', target: '-1003975667535:topic:1', message: 'Nothing was changed. The next step would be a native test.' } }, ctx);
+  assert.equal(send()?.blockReason, HANDBACK_REVIEW);
+  assert.notEqual(send()?.blockReason, HANDBACK_REVIEW);
+});
