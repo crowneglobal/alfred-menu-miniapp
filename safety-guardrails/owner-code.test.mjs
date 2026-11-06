@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createPinStore, createOwnerAuth, makePinCommands, requireOwnerCode, effectiveRequester, makeRetryHandler, registerOwnerCode, ANONYMOUS_ADMIN_ID, TIMEOUT_TEXT } from './owner-code.mjs';
+import { createPinStore, createOwnerAuth, makePinCommands, requireOwnerCode, effectiveRequester, makeRetryHandler, registerOwnerCode, ANONYMOUS_ADMIN_ID } from './owner-code.mjs';
 import { makeAccountHistoryFactory } from './account-history-tool.mjs';
 import { makeLinkReadFactory } from './link-read-tool.mjs';
 import { makeSourceHistoryFactory } from './source-history-tool.mjs';
@@ -91,6 +91,7 @@ test('current-group all-author producer sends the source group title, never its 
     const prompt = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === GROUP).params;
     assert.equal(prompt.reply_parameters.message_id, 85);
     assert.match(prompt.reply_markup.inline_keyboard[0][0].url, /^https:\/\/t\.me\/Alfred4bot\?start=pin_/);
+    assert.match(prompt.text, />Alfred DM Bot &amp; Live<\/a>/, 'label is the first five tokens of the verified group title');
     assert.doesNotMatch(prompt.text, /reading all authors in this|needs to read history in/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
@@ -202,10 +203,10 @@ test('existing-PIN prompt uses the requestor and linked short target; Reject is 
     const prompt = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === GROUP).params;
     assert.match(prompt.reply_markup.inline_keyboard[0][0].url,/^https:\/\/t\.me\/Alfred4bot\?start=pin_/);
     assert.equal(auth.grantFor(GROUP, [DARREN]), null, 'reject never grants access');
-    assert.equal(calls.some(x => x.method === 'editMessageText' && x.params.text === 'PIN request rejected. Nothing was read.'), true);
+    assert.equal(calls.some(x => x.method === 'editMessageText' && /Rejected\. Nothing was read/.test(x.params.text)), true);
     const stale = await handler({ callback: { payload }, senderId: DARREN, callbackMessage: { chatId: DARREN },
-      respond: { editMessage: async p => edits.push(p) } });
-    assert.deepEqual(stale, { handled: true }); assert.match(edits.at(-1).text, /no longer waiting/);
+      respond: { reply: async p => replies.push(p), editMessage: async p => edits.push(p) } });
+    assert.deepEqual(stale, { handled: true }); assert.match(replies.at(-1).text, /no longer waiting/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -259,39 +260,63 @@ test('plain private PIN setup is claimed by code, never echoed or passed to mode
  }finally{t.done();}
 });
 
-test('#398A: a PIN timeout is one line plus a Send again button that re-submits the owner request', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'pin-')), c = clock(), calls = [];
+test('one canonical message streams a real one-hour countdown, expires in place, and Resend is bound and idempotent', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pin-')), c = clock(), calls = [], timers = [];
   try {
     const pins = createPinStore({ path: join(dir, 'pins.json'), now: c.now });
     pins.set(DARREN, '482913');
-    const auth = createOwnerAuth({ pins, fetchImpl: fakeBot(calls), now: c.now, waitMs: 5_000, sleep: async ms => c.add(ms) });
-    // The owner's request arrived in topic 7 of the group before the tool asked for the PIN.
+    const schedule=(fn,ms)=>{timers.push({fn,ms});};
+    const auth = createOwnerAuth({ pins, fetchImpl: fakeBot(calls), now: c.now, waitMs: 0, schedule });
     const handlers = {}, registered = [];
     registerOwnerCode({ on: (n, f) => handlers[n] = f, registerCommand() {}, registerInteractiveHandler: h => registered.push(h) }, { auth });
     handlers.message_received({ content: 'Alfred move all the history here over to Taller Medidor', senderId: DARREN, threadId: 7, messageId: '122', metadata: { channelName: 'History Requests', topicName: 'Taller Medidor' } }, { channelId: 'telegram', conversationId: `telegram:${GROUP}` });
-    handlers.message_received({ content: '/pin 482913', senderId: DARREN, threadId: 7 }, { channelId: 'telegram', conversationId: `telegram:${GROUP}` });
-    await assert.rejects(auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'p', threadId: 7 }, cfg), /OWNER_PIN_TIMEOUT.*exactly these words and nothing else: PIN timed out\. Tap Send again/);
+    await assert.rejects(auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'p', threadId: 7 }, cfg), /OWNER_PIN_REQUIRED/);
     const notice = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === GROUP).params;
     assert.equal(notice.message_thread_id, 7, 'waiting notice lands in the request topic');
     assert.equal(notice.reply_parameters.message_id,122,'launch is bound to the requesting message');
+    assert.equal(calls.filter(x=>x.method==='sendMessage'&&x.params.chat_id===GROUP).length,1,'one canonical group message');
     assert.match(notice.reply_markup.inline_keyboard[0][0].url,/^https:\/\/t\.me\/Alfred4bot\?start=pin_/);
-    const edit = calls.find(x => x.method === 'editMessageText');
-    assert.equal(edit.params.text, TIMEOUT_TEXT);
-    assert.equal(edit.params.message_id, 1, 'the waiting notice itself becomes the timeout line');
-    const button = edit.params.reply_markup.inline_keyboard[0][0];
-    assert.equal(button.text, 'Send again'); assert.match(button.callback_data, /^sgpin:r:[0-9a-f]{8}$/);
+    assert.equal(notice.reply_markup.inline_keyboard[0][0].text,'Enter PIN • 60:00');
+    assert.match(notice.text,/Darren needs to review message history in .*History Requests/);
+    c.add(1000); await timers.shift().fn();
+    assert.equal(calls.at(-1).params.reply_markup.inline_keyboard[0][0].text,'Enter PIN • 59:59','59:59 reflects the real expiry');
+    c.add(59*60_000-1000); await timers.shift().fn();
+    assert.equal(calls.at(-1).params.reply_markup.inline_keyboard[0][0].text,'Enter PIN • 01:00');
+    c.add(60_000); await timers.shift().fn();
+    const edit=calls.at(-1).params, button=edit.reply_markup.inline_keyboard[0][0];
+    assert.equal(edit.message_id,1); assert.match(edit.text,/PIN entry expired/);
+    assert.equal(button.text,'Resend'); assert.match(button.callback_data,/^sgpin:r:[0-9a-f]{8}$/);
     assert.equal(registered[0].namespace, 'sgpin');
     const handler = makeRetryHandler({ auth }), payload = button.callback_data.slice('sgpin:'.length), edits = [];
     const tapCtx = (sender) => ({ callback: { payload }, senderId: sender, callbackMessage: { chatId: GROUP, messageId: 1 }, respond: { reply: async p => edits.push(p), editMessage: async p => edits.push(p) } });
     const stranger = await handler(tapCtx('42'));
-    assert.equal(stranger.submitText, undefined); assert.match(edits.at(-1).text, /Only Darren or Fio/);
+    assert.equal(stranger.submitText, undefined); assert.match(edits.at(-1).text, /not for you/);
+    const otherOwner = await handler(tapCtx('6623841750'));
+    assert.equal(otherOwner.submitText, undefined, 'another owner cannot resend Darren’s bound request');
     const tap = await handler(tapCtx(DARREN));
     assert.deepEqual(tap, { handled: true, submitText: 'Alfred move all the history here over to Taller Medidor' }, 'the PIN message is never the resubmitted text');
-    assert.match(edits.at(-1).text, /Sent again/);
+    assert.match(calls.at(-1).params.text, /Resending this request/);
+    await assert.rejects(auth.require({chatId:GROUP,owners:[DARREN],purpose:'p',threadId:7},cfg),/OWNER_PIN_REQUIRED/);
+    assert.equal(calls.filter(x=>x.method==='sendMessage'&&x.params.chat_id===GROUP).length,1,'Resend reuses the canonical message');
     const again = await handler(tapCtx(DARREN));
-    assert.equal(again.submitText, undefined); assert.match(edits.at(-1).text, /expired/);
+    assert.equal(again.submitText, undefined); assert.match(edits.at(-1).text, /no longer active/);
     assert.deepEqual(await handler({ callback: { payload: 'z:1' } }), { handled: false });
   } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('PIN challenge accepts at 59:59 and rejects at the 60:00 boundary without extending the grant window', async()=>{
+  const make=()=>{const dir=mkdtempSync(join(tmpdir(),'pin-')),c=clock(),calls=[],pins=createPinStore({path:join(dir,'pins.json'),now:c.now});pins.set(DARREN,'482913');
+    const auth=createOwnerAuth({pins,fetchImpl:fakeBot(calls),now:c.now,waitMs:0,schedule:()=>{}});noteSource(auth);return{dir,c,calls,auth};};
+  const before=make(), boundary=make();
+  try{
+    await assert.rejects(before.auth.require({chatId:GROUP,owners:[DARREN],purpose:'p'},cfg),/OWNER_PIN_REQUIRED/);
+    const challenge=new URL(before.calls.find(x=>x.method==='sendMessage').params.reply_markup.inline_keyboard[0][0].url).searchParams.get('start').slice(4);
+    before.c.add(60*60_000-1000);assert.equal(before.auth.submitChallenge(challenge,DARREN,'482913').ok,true);
+    await assert.rejects(boundary.auth.require({chatId:GROUP,owners:[DARREN],purpose:'p'},cfg),/OWNER_PIN_REQUIRED/);
+    const expired=new URL(boundary.calls.find(x=>x.method==='sendMessage').params.reply_markup.inline_keyboard[0][0].url).searchParams.get('start').slice(4);
+    boundary.c.add(60*60_000);assert.equal(boundary.auth.submitChallenge(expired,DARREN,'482913').reason,'expired');
+    assert.equal(boundary.auth.grantFor(GROUP,[DARREN]),null);
+  }finally{rmSync(before.dir,{recursive:true,force:true});rmSync(boundary.dir,{recursive:true,force:true});}
 });
 
 test('a PIN prompt is not sent when its original source cannot be verified', async () => {
@@ -334,18 +359,18 @@ test('11D: a request waits for the PIN and continues by itself once it is entere
     assert.equal(owner, DARREN);
     const sent = calls.filter(x => x.method === 'sendMessage').map(x => x.params.chat_id);
     assert.deepEqual(sent, [GROUP], 'the launch button stays on the exact group request');
-    assert.doesNotMatch(calls.find(x => x.params.chat_id === GROUP).params.text, /\d{6}/);
+    assert.doesNotMatch(calls.find(x => x.params.chat_id === GROUP).params.text, /482913/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('11D: no PIN within the wait means a clear timeout and nothing read', async () => {
+test('11D: after the synchronous wait, the one-hour PIN request remains open in its canonical message', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pin-')), c = clock();
   try {
     const pins = createPinStore({ path: join(dir, 'pins.json'), now: c.now });
     pins.set(DARREN, '482913');
     const auth = createOwnerAuth({ pins, fetchImpl: fakeBot([]), now: c.now, waitMs: 5_000, sleep: async ms => c.add(ms) });
     noteSource(auth);
-    await assert.rejects(auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'p' }, cfg), /OWNER_PIN_TIMEOUT/);
+    await assert.rejects(auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'p' }, cfg), /OWNER_PIN_WAITING/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -468,12 +493,12 @@ test('#434A: a late or mistyped PIN is handled by code and removed, never passed
     await assert.rejects(auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'p' }, cfg), /OWNER_PIN_REQUIRED/);
     // 5 digits while the PIN is awaited: a mistyped PIN, removed, not counted as a failure.
     assert.match(auth.privateReply(DARREN, '54285').text, /isn’t a 6 digit PIN/);
-    // 20 minutes later the 10-minute window has closed: the digits are still a PIN attempt.
+    // Twenty minutes later the one-hour entry window is still open.
     c.add(20 * 60_000);
     assert.match(auth.privateReply(DARREN, '54285').text, /isn’t a 6 digit PIN.*deleted/);
-    assert.match(auth.privateReply(DARREN, '111111').text, /did not match.*deleted/);
-    assert.match(auth.privateReply(DARREN, '482913').text, /PIN accepted.*timed out/);
-    assert.equal(auth.grantFor(GROUP, [DARREN]), DARREN, 'a late correct PIN still unlocks');
+    assert.match(auth.privateReply(DARREN, '111111').text, /did not match/);
+    assert.match(auth.privateReply(DARREN, '482913').text, /PIN accepted.*continuing/);
+    assert.equal(auth.grantFor(GROUP, [DARREN]), DARREN, 'a correct PIN inside one hour unlocks');
     assert.equal(auth.privateReply(DARREN, 'Still running ?'), null, 'normal text still goes to Alfred');
     // Long after any prompt, a number is just a number.
     c.add(3 * 60 * 60_000);
@@ -509,8 +534,8 @@ test('#445A: a PIN entered after the wait ran out continues the timed-out reques
     noteSource(auth, { chatId: DARREN, messageId: '1086319', chatName: 'Private chat with Alfred', text: 'So find the link' });
     // The PIN digits themselves are never remembered as the owner's request.
     assert.equal(auth.noteInbound({ chatId: DARREN, senderId: DARREN, text: '482913', messageId: '1086320', chatName: 'Private chat with Alfred' }), false);
-    await assert.rejects(auth.require({ chatId: DARREN, owners: [DARREN], purpose: 'p', targetGroupTitle: 'your private chat' }, cfg), /OWNER_PIN_TIMEOUT/);
-    // Inside the 10-minute PIN window but after the 3-minute wait.
+    await assert.rejects(auth.require({ chatId: DARREN, owners: [DARREN], purpose: 'p', targetGroupTitle: 'your private chat' }, cfg), /OWNER_PIN_WAITING/);
+    // Inside the one-hour PIN window but after the synchronous wait.
     c.add(2 * 60_000);
     const r = auth.privateReply(DARREN, '482913');
     assert.match(r.text, /continuing your request now/);
@@ -519,14 +544,14 @@ test('#445A: a PIN entered after the wait ran out continues the timed-out reques
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('#445A: late PIN after the window closed resumes through the hook, and the PIN never reaches the request text', async () => {
+test('#445A: PIN inside the one-hour window resumes through the hook, and the PIN never reaches the request text', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pin-')), c = clock(), calls = [];
   try {
     const pins = createPinStore({ path: join(dir, 'pins.json'), now: c.now });
     pins.set(DARREN, '482913');
     const auth = createOwnerAuth({ pins, fetchImpl: fakeBot(calls), now: c.now, waitMs: 180_000, sleep: async ms => c.add(ms) });
     noteSource(auth, { text: 'Find the notice link' });
-    await assert.rejects(auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'p' }, cfg), /OWNER_PIN_TIMEOUT/);
+    await assert.rejects(auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'p' }, cfg), /OWNER_PIN_WAITING/);
     c.add(20 * 60_000);
     let hook; const api = { config: cfg, on: (name, fn) => { if (name === 'reply_dispatch') hook = fn; } };
     const resumed = [];
@@ -550,7 +575,7 @@ test('#445A: if the request cannot be restarted, Alfred says so instead of claim
     pins.set(DARREN, '482913');
     const auth = createOwnerAuth({ pins, fetchImpl: fakeBot(calls), now: c.now, waitMs: 180_000, sleep: async ms => c.add(ms) });
     noteSource(auth);
-    await assert.rejects(auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'p' }, cfg), /OWNER_PIN_TIMEOUT/);
+    await assert.rejects(auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'p' }, cfg), /OWNER_PIN_WAITING/);
     let hook; const api = { config: cfg, on: (name, fn) => { if (name === 'reply_dispatch') hook = fn; } };
     registerOwnerCode(api, { auth, fetchImpl: fakeBot(calls), editOwnPinMessage: async () => true, resumeRequest: async () => false });
     const n = { SenderId: DARREN, InboundAccessAuthorized: true, AccountId: 'default', OriginatingChannel: 'telegram', SessionKey: `agent:main:telegram:direct:${DARREN}`, BodyForCommands: '482913', MessageSid: '5' };
