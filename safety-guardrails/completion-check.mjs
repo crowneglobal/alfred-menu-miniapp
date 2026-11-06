@@ -60,8 +60,14 @@ const HANDBACK_RE = new RegExp([
   String.raw`\b(?:the\s+)?(?:proper\s+|right\s+)?next\s+step\s+(?:is|would\s+be|requires)\b`,
   String.raw`\bneeds?\s+(?:checking|verification|verifying|confirming)\b|\bbefore\s+I\s+can\s+confirm\b|\bstill\s+(?:pending|unfinished|open)\b`,
 ].join('|'), 'i');
-export const HANDBACK_REVIEW = 'Your reply ends on an open step instead of a result: it says something remains unverified, nothing was changed, or asks the owner to do something a machine can do. The owner does not schedule next steps. Do that step now in this turn, or start it with sessions_spawn (its own worker, model anthropic/claude-fable-5 unless the request names one), then reply with the result, or with "Working on it: <step>, ~X min." Only a step the owner alone can physically take (tap, scan, approve, pay) may be named, as one short instruction with the person\'s name. Do not restate the gap, mention this check, or ask whether to continue.';
-export function handsBack(text) { return HANDBACK_RE.test(String(text ?? '')); }
+export const HANDBACK_REVIEW = 'Your reply ends on an open step instead of a result: it says something remains unverified, nothing was changed, or asks the owner to do something a machine can do. The owner does not schedule next steps. Do that step now in this turn, or start it with sessions_spawn (its own worker, model anthropic/claude-fable-5 unless the request names one), then reply with the result, or with "Working on it: <step>, ~X min." Only a step the owner alone can physically take (tap, scan, approve, pay) may be named, as one short instruction with the person\'s name. If the reply talks about mock-ups, previews, layouts or screenshots, attach them (MEDIA: path, one per option) or link them; never describe them in words. Do not restate the gap, mention this check, or ask whether to continue.';
+// A reply that talks about mock-ups or previews without attaching or linking them makes the owner ask to see them.
+const VISUAL_RE = /\b(?:mock-?ups?|previews?|screenshots?|layouts?)\b/i;
+const SHOWN_RE = /MEDIA:|https?:\/\/|\.(?:png|jpe?g|webp|gif)\b/i;
+export function handsBack(text) {
+  const t = String(text ?? '');
+  return HANDBACK_RE.test(t) || (VISUAL_RE.test(t) && !SHOWN_RE.test(t));
+}
 function spawnsWorker(event) {
   const name = toolName(event);
   if (name === 'sessions_spawn') return true;

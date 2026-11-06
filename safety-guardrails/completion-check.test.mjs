@@ -71,3 +71,8 @@ test('a hand-back in an explicit group send is held once, then not again', () =>
   assert.equal(send()?.blockReason, HANDBACK_REVIEW);
   assert.notEqual(send()?.blockReason, HANDBACK_REVIEW);
 });
+
+test('talking about mock-ups without attaching or linking them is a hand-back', () => {
+  assert.equal(handsBack('I checked the revised mockups: they incorrectly turn metrics into cards.'), true);
+  assert.equal(handsBack('Three layouts, pick one:\n1. MEDIA:/tmp/openclaw/banking-676-mockups/collapsed.png\n2. https://bank.local/preview/2\nDarren, pick 1 or 2.'), false);
+});
