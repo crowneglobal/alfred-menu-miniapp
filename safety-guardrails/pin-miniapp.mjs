@@ -93,7 +93,10 @@ export function createPinMiniAppHandler({ auth, token = () => null, now = () => 
     }
     let resumed = true;
     for (const item of result.resume) resumed = (await resumeRequest(item, String(user.id))) === true && resumed;
-    if (!resumed) { json(res, 503, { ok: false, message: 'PIN accepted, but the original request could not restart. Send it again in the group.' }); return true; }
+    if (!resumed) {
+      await auth.failRequest?.(result.binding?.requestId);
+      json(res, 503, { ok: false, message: 'PIN accepted, but the original request could not restart. Tap Resend on the original request.' }); return true;
+    }
     json(res, 200, { ok: true }); return true;
   };
 }

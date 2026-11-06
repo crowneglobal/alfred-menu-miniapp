@@ -97,7 +97,7 @@ test('expired challenge and expired or forged Telegram initData are rejected', a
   try {
     await assert.rejects(t.auth.require({ chatId:GROUP,threadId:TOPIC,owners:[DARREN],purpose:'p' },cfg),/OWNER_PIN_REQUIRED/);
     const { id } = challengeFrom(t.calls), handler=createPinMiniAppHandler({auth:t.auth,token:()=>TOKEN,now:t.c.now});
-    const old=signed(DARREN,t.c.now); t.c.add(11*60_000);
+    const old=signed(DARREN,t.c.now); t.c.add(60*60_000);
     assert.equal((await invoke(handler,{initData:signed(DARREN,t.c.now),body:{challenge:id,pin:PIN}})).status,410);
     assert.equal((await invoke(handler,{initData:old,body:{challenge:id,pin:PIN}})).status,401);
     const forged=new URLSearchParams(signed(DARREN,t.c.now));forged.set('user',JSON.stringify({id:Number(FIO)}));
@@ -105,11 +105,11 @@ test('expired challenge and expired or forged Telegram initData are rejected', a
   } finally { t.done(); }
 });
 
-test('timed-out challenge resumes only its bound request once and does not retain the secret', async () => {
+test('challenge whose synchronous wait ended resumes only its bound request once and does not retain the secret', async () => {
   const t = fixture({ waitMs: 2_000 });
   try {
     const pending=t.auth.require({chatId:GROUP,threadId:TOPIC,owners:[DARREN],purpose:'p'},cfg);
-    const timedOut=assert.rejects(pending,/OWNER_PIN_TIMEOUT/);
+    const timedOut=assert.rejects(pending,/OWNER_PIN_WAITING/);
     for(let i=0;i<2;i++){await waitUntil(()=>t.sleepers.length>0);t.c.add(1_000);t.sleepers.shift()();await new Promise(resolve=>setImmediate(resolve));}
     await timedOut; const {id}=challengeFrom(t.calls),resumes=[];
     const handler=createPinMiniAppHandler({auth:t.auth,token:()=>TOKEN,now:t.c.now,resumeRequest:async item=>{resumes.push(item);return true;}});
@@ -119,6 +119,22 @@ test('timed-out challenge resumes only its bound request once and does not retai
     assert.equal((await invoke(handler,{initData:signed(DARREN,t.c.now),body:{challenge:id,pin:PIN}})).status,409);
     assert.equal(resumes.length,1);
   } finally { t.done(); }
+});
+
+test('resume failure edits the same canonical message to retryable Resend state', async()=>{
+  const t=fixture({waitMs:2_000});
+  try{
+    const pending=t.auth.require({chatId:GROUP,threadId:TOPIC,owners:[DARREN],purpose:'p'},cfg);
+    const waiting=assert.rejects(pending,/OWNER_PIN_WAITING/);
+    for(let i=0;i<2;i++){await waitUntil(()=>t.sleepers.length>0);t.c.add(1_000);t.sleepers.shift()();await new Promise(resolve=>setImmediate(resolve));}
+    await waiting;const{id}=challengeFrom(t.calls);
+    const handler=createPinMiniAppHandler({auth:t.auth,token:()=>TOKEN,now:t.c.now,resumeRequest:async()=>false});
+    const response=await invoke(handler,{initData:signed(DARREN,t.c.now),body:{challenge:id,pin:PIN}});
+    assert.equal(response.status,503);assert.match(response.body.message,/Tap Resend/);
+    const edit=t.calls.findLast(x=>x.method==='editMessageText');
+    assert.equal(edit.params.message_id,1);assert.match(edit.params.text,/Request failed/);
+    assert.equal(edit.params.reply_markup.inline_keyboard[0][0].text,'Resend');
+  }finally{t.done();}
 });
 
 test('mini app is masked, no-store, and never embeds a PIN', async () => {
