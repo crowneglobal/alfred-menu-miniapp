@@ -16,7 +16,7 @@ export const PIN_FILE = join(process.env.HOME || '', '.openclaw', 'extensions', 
 const PENDING_TTL_MS = 60 * 60_000, GRANT_TTL_MS = 60 * 60_000, PROMPT_GAP_MS = 3 * 60_000, MAX_FAILURES = 5, LOCK_MS = 15 * 60_000;
 const COUNTDOWN_STEP_MS = 60_000;
 const PIN_START_PREFIX = 'pin_';
-const PIN_DIRECT_APP_URL = 'https://t.me/Alfred4bot?startapp=';
+const PIN_DIRECT_APP_URL = 'https://t.me/Alfred4bot/app?startapp=';
 // A retry button re-submits the exact original owner request through OpenClaw's own button hook (submitText).
 const RETRY_TTL_MS = 30 * 60_000, LAST_TEXT_TTL_MS = 2 * 60 * 60_000;
 export const RETRY_NAMESPACE = 'sgpin';
