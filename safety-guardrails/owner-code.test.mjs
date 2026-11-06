@@ -36,6 +36,8 @@ const ctxFor = (sender, chat = GROUP) => ({ agentId: 'main', requesterSenderId: 
   deliveryContext: { channel: 'telegram', to: `telegram:${chat}`, accountId: 'default' } });
 const loadNative = async () => ({ inspectAccount: () => ({ enabled: true, configured: true, accountId: 'default', token: '1675873115:fake', config: {} }) });
 const fakeRun = runs => async p => { runs.push(p); return { ownerId: Number(p.scope.senderId), botUserId: 1675873115, messages: [], examinedCount: 0, hasMore: false }; };
+const DIRECT_PIN_RE = /^https:\/\/t\.me\/Alfred4bot\?startapp=pin_[A-Za-z0-9_-]{32}&mode=compact$/;
+const challengeFromUrl = url => new URL(url).searchParams.get('startapp').replace(/^pin_/, '');
 
 test('setpin stores only a hash, private file, and refuses groups and non-owners', async () => {
   const t = setup();
@@ -64,7 +66,7 @@ test('search everything launches the private PIN mini app from the group, then r
     const prompt = t.calls.find(c => c.method === 'sendMessage').params;
     assert.equal(prompt.chat_id, GROUP); assert.doesNotMatch(JSON.stringify(prompt), /482913/, 'the prompt carries no secret');
     assert.equal(prompt.reply_parameters.message_id, 122);
-    assert.match(prompt.reply_markup.inline_keyboard[0][0].url, /^https:\/\/t\.me\/Alfred4bot\?start=pin_/);
+    assert.match(prompt.reply_markup.inline_keyboard[0][0].url, DIRECT_PIN_RE);
     assert.equal('web_app' in prompt.reply_markup.inline_keyboard[0][0], false, 'groups use Telegram URL deep links');
     assert.match((await t.pin.handler(inGroup(DARREN, '482913'))).text, /Never type your PIN in a group/);
     assert.equal(runs.length, 0);
@@ -90,7 +92,7 @@ test('current-group all-author producer sends the source group title, never its 
     await assert.rejects(tool.execute('85', { action: 'search', query: 'arrows emojis' }), /OWNER_PIN_REQUIRED/);
     const prompt = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === GROUP).params;
     assert.equal(prompt.reply_parameters.message_id, 85);
-    assert.match(prompt.reply_markup.inline_keyboard[0][0].url, /^https:\/\/t\.me\/Alfred4bot\?start=pin_/);
+    assert.match(prompt.reply_markup.inline_keyboard[0][0].url, DIRECT_PIN_RE);
     assert.match(prompt.text, />Alfred DM Bot &amp; Live<\/a>/, 'label is the first five tokens of the verified group title');
     assert.doesNotMatch(prompt.text, /reading all authors in this|needs to read history in/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
@@ -126,7 +128,7 @@ test('production-shaped group metadata resolves the chat title and preserves an 
     assert.deepEqual(calls.find(x => x.method === 'getChat').params, { chat_id: GROUP });
     const prompt = calls.find(x => x.method === 'sendMessage').params;
     assert.equal(prompt.message_thread_id,628);assert.equal(prompt.reply_parameters.message_id,122);
-    assert.match(prompt.reply_markup.inline_keyboard[0][0].url,/^https:\/\/t\.me\/Alfred4bot\?start=pin_/);
+    assert.match(prompt.reply_markup.inline_keyboard[0][0].url,DIRECT_PIN_RE);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -165,7 +167,7 @@ test('links: owners need the PIN, registered users read as themselves without on
     const owner = makeLinkReadFactory({ fetchImpl: member, codes: t.auth, run }).create(ctxFor(DARREN));
     await assert.rejects(owner.execute('1', { url: 'https://t.me/c/1754361256/5' }), /OWNER_PIN_REQUIRED/);
     const linkPrompt = t.calls.find(c => c.method === 'sendMessage').params;
-    assert.match(linkPrompt.reply_markup.inline_keyboard[0][0].url,/^https:\/\/t\.me\/Alfred4bot\?start=pin_/);
+    assert.match(linkPrompt.reply_markup.inline_keyboard[0][0].url,DIRECT_PIN_RE);
     assert.doesNotMatch(JSON.stringify(linkPrompt),/482913/);
     const user = makeLinkReadFactory({ fetchImpl: member, codes: t.auth, run }).create(ctxFor('42'));
     await user.execute('1', { url: 'https://t.me/c/1754361256/5' });
@@ -185,7 +187,7 @@ test('existing-PIN prompt uses the requestor and linked short target; Reject is 
       if (tapped) return;
       tapped = true;
       const prompt = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === GROUP).params;
-      const challenge = new URL(prompt.reply_markup.inline_keyboard[0][0].url).searchParams.get('start').replace(/^pin_/,'');
+      const challenge = challengeFromUrl(prompt.reply_markup.inline_keyboard[0][0].url);
       payload = `x:${auth.openChallenge(challenge,DARREN).challenge.rejectId}`;
       const context = (senderId, chatId = DARREN) => ({ callback: { payload }, senderId, callbackMessage: { chatId },
         respond: { reply: async p => replies.push(p), editMessage: async p => edits.push(p) } });
@@ -201,7 +203,7 @@ test('existing-PIN prompt uses the requestor and linked short target; Reject is 
     await assert.rejects(auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'opening linked history',
       targetGroupTitle: 'Alfred DM Bot & Live Extended', targetUrl: 'https://t.me/c/1674795562/1142/1281' }, cfg), /OWNER_PIN_REJECTED/);
     const prompt = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === GROUP).params;
-    assert.match(prompt.reply_markup.inline_keyboard[0][0].url,/^https:\/\/t\.me\/Alfred4bot\?start=pin_/);
+    assert.match(prompt.reply_markup.inline_keyboard[0][0].url,DIRECT_PIN_RE);
     assert.equal(auth.grantFor(GROUP, [DARREN]), null, 'reject never grants access');
     assert.equal(calls.some(x => x.method === 'editMessageText' && /Rejected\. Nothing was read/.test(x.params.text)), true);
     const stale = await handler({ callback: { payload }, senderId: DARREN, callbackMessage: { chatId: DARREN },
@@ -224,7 +226,7 @@ test('Reject clears only its matching request while another waiting request can 
     for(let i=0;i<10&&sleepers.length<2;i++)await new Promise(resolve=>setImmediate(resolve));
     assert.equal(sleepers.length, 2, 'both requests are independently waiting');
     const prompt = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === GROUP).params;
-    const challenge=new URL(prompt.reply_markup.inline_keyboard[0][0].url).searchParams.get('start').replace(/^pin_/,'');
+    const challenge=challengeFromUrl(prompt.reply_markup.inline_keyboard[0][0].url);
     const rejectId=auth.openChallenge(challenge,DARREN).challenge.rejectId;
     assert.deepEqual(auth.rejectTap({ id: rejectId, senderId: DARREN, chatId: DARREN }), { ok: true });
     assert.match(auth.privateReply(DARREN, '482913').text, /PIN accepted.*continuing/);
@@ -275,7 +277,7 @@ test('one canonical message streams a real one-hour countdown, expires in place,
     assert.equal(notice.message_thread_id, 7, 'waiting notice lands in the request topic');
     assert.equal(notice.reply_parameters.message_id,122,'launch is bound to the requesting message');
     assert.equal(calls.filter(x=>x.method==='sendMessage'&&x.params.chat_id===GROUP).length,1,'one canonical group message');
-    assert.match(notice.reply_markup.inline_keyboard[0][0].url,/^https:\/\/t\.me\/Alfred4bot\?start=pin_/);
+    assert.match(notice.reply_markup.inline_keyboard[0][0].url,DIRECT_PIN_RE);
     assert.equal(notice.reply_markup.inline_keyboard[0][0].text,'Enter PIN • 60:00');
     assert.match(notice.text,/Darren needs to review message history in .*History Requests/);
     c.add(1000); await timers.shift().fn();
@@ -310,10 +312,10 @@ test('PIN challenge accepts at 59:59 and rejects at the 60:00 boundary without e
   const before=make(), boundary=make();
   try{
     await assert.rejects(before.auth.require({chatId:GROUP,owners:[DARREN],purpose:'p'},cfg),/OWNER_PIN_REQUIRED/);
-    const challenge=new URL(before.calls.find(x=>x.method==='sendMessage').params.reply_markup.inline_keyboard[0][0].url).searchParams.get('start').slice(4);
+    const challenge=challengeFromUrl(before.calls.find(x=>x.method==='sendMessage').params.reply_markup.inline_keyboard[0][0].url);
     before.c.add(60*60_000-1000);assert.equal(before.auth.submitChallenge(challenge,DARREN,'482913').ok,true);
     await assert.rejects(boundary.auth.require({chatId:GROUP,owners:[DARREN],purpose:'p'},cfg),/OWNER_PIN_REQUIRED/);
-    const expired=new URL(boundary.calls.find(x=>x.method==='sendMessage').params.reply_markup.inline_keyboard[0][0].url).searchParams.get('start').slice(4);
+    const expired=challengeFromUrl(boundary.calls.find(x=>x.method==='sendMessage').params.reply_markup.inline_keyboard[0][0].url);
     boundary.c.add(60*60_000);assert.equal(boundary.auth.submitChallenge(expired,DARREN,'482913').reason,'expired');
     assert.equal(boundary.auth.grantFor(GROUP,[DARREN]),null);
   }finally{rmSync(before.dir,{recursive:true,force:true});rmSync(boundary.dir,{recursive:true,force:true});}
