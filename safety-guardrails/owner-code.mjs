@@ -11,9 +11,9 @@ import { fileURLToPath } from 'node:url';
 export const ANONYMOUS_ADMIN_ID = '1087968824';
 export const OWNER_NAMES = new Map([['1078092674', 'Darren'], ['6623841750', 'Fio']]);
 export const PIN_FILE = join(process.env.HOME || '', '.openclaw', 'extensions', 'safety-guardrails', 'owner-pins.json');
-// L1 (Darren 2026-10-28, 'endless PIN loop'): one PIN unlocks the owner for 60 minutes, extended each time it's used,
-// so long jobs and follow-ups don't ask again.
-const PENDING_TTL_MS = 60 * 60_000, GRANT_TTL_MS = 60 * 60_000, PROMPT_GAP_MS = 3 * 60_000, MAX_FAILURES = 5, LOCK_MS = 15 * 60_000;
+// A pending PIN form stays available for 12 hours. This does not widen the
+// separate authorization grant, which remains 60 minutes and sliding.
+const PENDING_TTL_MS = 12 * 60 * 60_000, GRANT_TTL_MS = 60 * 60_000, PROMPT_GAP_MS = 3 * 60_000, MAX_FAILURES = 5, LOCK_MS = 15 * 60_000;
 const COUNTDOWN_STEP_MS = 60_000;
 const PIN_START_PREFIX = 'pin_';
 const PIN_DIRECT_APP_URL = 'https://t.me/Alfred4bot/app?startapp=';
@@ -39,6 +39,9 @@ const safeText = (value, limit = 300) => {
 };
 const shortName = value => safeText(value, 160).split(/\s+/).filter(Boolean).slice(0, 5).join(' ') || 'the requested chat';
 const html = value => String(value ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const ownerMention = ownerId => String(ownerId) === '1078092674'
+  ? '<a href="tg://user?id=1078092674">@dro238</a>'
+  : String(ownerId) === '6623841750' ? '<a href="tg://user?id=6623841750">Fio</a>' : 'The owner';
 const sourceUrl = ({ chatId, threadId, messageId }, privatePeerId = null) => {
   const chat = String(chatId ?? ''), message = String(messageId ?? '');
   if (!/^\d+$/.test(message)) return null;
@@ -51,7 +54,7 @@ const sourceUrl = ({ chatId, threadId, messageId }, privatePeerId = null) => {
 };
 const safeTelegramUrl = value => /^(?:https:\/\/)?t\.me\/c\/\d{5,}\/\d+(?:\/\d+)?\/?(?:\?.*)?$/.test(String(value ?? '').trim())
   ? String(value).trim().replace(/^t\.me\//, 'https://t.me/') : null;
-const sourcePrompt = ({ source, targetGroupTitle, targetUrl, privatePeerId, setup }) => {
+const sourcePrompt = ({ source, targetGroupTitle, targetUrl, privatePeerId, setup, ownerId }) => {
   const link = sourceUrl(source, privatePeerId);
   if (!link || !safeText(source.text) || !safeText(source.chatName)) return null;
   const topic = safeText(source.topicName) || (source.threadId != null && Number(source.threadId) > 1 ? `Topic ${Number(source.threadId)}` : '');
@@ -61,12 +64,15 @@ const sourcePrompt = ({ source, targetGroupTitle, targetUrl, privatePeerId, setu
   // formatter. Cross-group reads supply the title Telegram returned for the
   // target; every other route uses the title of the requesting source group.
   const explicitTarget = safeTelegramUrl(targetUrl);
+  if (!setup && !explicitTarget && String(source.chatId).startsWith('-')) {
+    return { parse_mode: 'HTML', text: `${ownerMention(ownerId)} Alfred needs to view message history above.` };
+  }
   const target = shortName(explicitTarget ? targetGroupTitle : source.chatName);
   const targetLink = explicitTarget || link;
-  const requester = safeText(source.senderName, 80) || OWNER_NAMES.get(String(source.senderId)) || 'Requestor';
+  const requester = ownerMention(ownerId);
   const instruction = setup
     ? 'To keep your history private, pick a PIN of 6 to 12 numbers and just send it to me as your next message.'
-    : `${html(requester)} needs to review message history in <a href="${html(targetLink)}">${html(target)}</a> please type your 6 digit pin.`;
+    : `${requester} needs to review message history in <a href="${html(targetLink)}">${html(target)}</a>. Tap Submit Pin to open the secure form here.`;
   return {
     parse_mode: 'HTML',
     text: `${instruction}\nRequest: “${html(safeText(source.text))}”\nSource: <a href="${html(link)}">${html(location)}</a>`,
@@ -132,12 +138,13 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
     return o;
   };
   const lastPrompt = state.lastPrompt ?? (state.lastPrompt = new Map()); // L3: at most one PIN prompt per owner every 3 minutes
-  // Requests stay resumable only until their real one-hour PIN-entry expiry.
+  // Requests stay resumable only until their real 12-hour PIN-entry expiry.
   const resumable = state.resumable ?? (state.resumable = new Map()); // ownerId -> [{ chatId, threadId, text, expires }]
 
   const remainingLabel = expires => {
     const seconds = Math.max(0, Math.ceil((expires - now()) / 1000));
-    return `${String(Math.floor(seconds / 60)).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+    const hours = Math.floor(seconds / 3600), minutes = Math.floor((seconds % 3600) / 60);
+    return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
   };
   const statusText = (request, status) => {
     if (status === 'granted') return `${request.promptText}\n\n✅ PIN accepted. Request running.`;
@@ -145,12 +152,13 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
     if (status === 'expired') return `${request.promptText}\n\n⏱ PIN entry expired. Nothing was read.`;
     if (status === 'resending') return `${request.promptText}\n\n🔁 Resending this request.`;
     if (status === 'failed') return `${request.promptText}\n\nRequest failed. Tap Resend to retry.`;
-    return `${request.promptText}\n\n🔐 Waiting for the PIN in private.`;
+    return request.promptText;
   };
   const retryMarkup = request => ({ inline_keyboard: [[{ text: 'Resend', callback_data: `${RETRY_NAMESPACE}:r:${request.retryId}` }]] });
-  const waitingMarkup = request => ({ inline_keyboard: request.buttons.map(button => [
-    { ...button, text: `Enter PIN • ${remainingLabel(request.expires)}` },
-    { text: 'Reject', callback_data: `${RETRY_NAMESPACE}:x:${button.rejectId}` },
+  const waitingMarkup = request => ({ inline_keyboard: request.buttons.flatMap(button => [
+    [{ ...button, text: 'Submit Pin' }],
+    [{ text: `⏱ ${remainingLabel(request.expires)}`, callback_data: `${RETRY_NAMESPACE}:t:${request.id}` },
+      { text: 'Reject', callback_data: `${RETRY_NAMESPACE}:x:${button.rejectId}` }],
   ]) });
   const editCanonical = async (request, status = request?.status) => {
     if (!request?.noticeId || !request?.token) return false;
@@ -247,7 +255,7 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
     let needsSetup=false, prompted=false, noticeId=null, canonicalPrompt=null;
     const launchButtons=[];
     const requestId=randomBytes(8).toString('hex');
-    requestStates.set(requestId,{status:'pending',expires:now()+PENDING_TTL_MS});
+    requestStates.set(requestId,{id:requestId,status:'pending',expires:now()+PENDING_TTL_MS});
     for (const ownerId of owners) {
       const list=(pending.get(ownerId)??[]).filter(p=>p.expires>now());
       const fresh=!(pending.get(ownerId)??[]).some(p=>p.expires>now()&&p.chatId===String(chatId)&&p.purpose===purpose);
@@ -262,17 +270,16 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
           const title=safeText(chatInfo?.title,160);
           if(title){source={...source,chatName:title};lastText.set(topicKey(chatId,threadId),source);}
         }
-        prompt=allowed?sourcePrompt({source,targetGroupTitle,targetUrl,privatePeerId:botPeerId(token),setup}):null;
+        prompt=allowed?sourcePrompt({source,targetGroupTitle,targetUrl,privatePeerId:botPeerId(token),setup,ownerId}):null;
         if(!prompt&&String(chatId).startsWith('-')){
           // Darren 2026-11-07 (t.me/c/2592331261/54): a missing record of the original message must not block the
           // owner. Fall back to the verified group title + what is being unlocked; refuse only if the group can't be verified.
           const chatInfo=await botCall(fetchImpl,token,'getChat',{chat_id:String(chatId)}).catch(()=>null);
           const title=safeText(chatInfo?.title,160);
           if(title){
-            const groupUrl=/^-100\d+$/.test(String(chatId))?`https://t.me/c/${String(chatId).slice(4)}/${threadId!=null&&Number(threadId)>1?`${Number(threadId)}/`:''}1`:null;
-            const where=groupUrl?`<a href="${html(groupUrl)}">${html(title)}</a>`:html(title);
-            const requester=OWNER_NAMES.get(String(owners[0]))||'Requestor';
-            prompt={parse_mode:'HTML',text:(setup?'To keep your history private, pick a PIN of 6 to 12 numbers and just send it to me as your next message.':`${html(requester)} needs to review message history from ${where} please type your 6 digit pin.`)+`\nRequest: “${html(safeText(purpose)||'message history')}”`};
+            prompt={parse_mode:'HTML',text:setup
+              ? `To keep your history private, pick a PIN of 6 to 12 numbers and just send it to me as your next message.\nRequest: “${html(safeText(purpose)||'message history')}”`
+              : `${ownerMention(ownerId)} Alfred needs to view message history above.`};
             console.warn(`[safety-guardrails] PIN prompt without recorded source message (chat ${chatId}, thread ${threadId??'-'}): using group title fallback`);
           }
         }
@@ -331,7 +338,7 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
         const list=(resumable.get(ownerId)??[]).filter(r=>r.expires>now()&&!(r.chatId===String(chatId)&&String(r.threadId??'')===String(threadId??'')));
         list.push({requestId,chatId:String(chatId),threadId,text,purpose:accessName(purpose),expires:requestStates.get(requestId)?.expires??now()});resumable.set(ownerId,list);
       }
-      throw Error('OWNER_PIN_WAITING: PIN entry remains open for one hour and the existing group message shows the live countdown. Send no additional status message; the request will resume after private verification or offer Resend when the hour expires.');
+      throw Error('OWNER_PIN_WAITING: PIN entry remains open for 12 hours and the existing group message shows the live countdown. Send no additional status message; the request will resume after secure verification or offer Resend when the window expires.');
     }
     throw Error(needsSetup?'OWNER_PIN_NOT_SET: I sent private PIN setup instructions. Reply there in plain language, then retry here.':'OWNER_PIN_REQUIRED: I asked for your PIN privately. Reply there, then retry this request. Never accept a PIN in this group.');
   }
@@ -426,7 +433,7 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
     const r=enterPin(ownerId,text.trim());
     if(r.ok){
       expecting.delete(ownerId);
-      // Requests whose synchronous tool wait ended remain resumable until the one-hour entry expiry.
+      // Requests whose synchronous tool wait ended remain resumable until the 12-hour entry expiry.
       const resume=(resumable.get(ownerId)??[]).filter(x=>x.expires>now());resumable.delete(ownerId);
       const waiting=r.unlocked.length||resume.length?' Alfred is continuing your request now.':'';
       return {text:(wasSetup?'Your PIN is set.':'PIN accepted.')+waiting+' I deleted your PIN message.',...(resume.length?{resume}:{})};
@@ -472,7 +479,8 @@ export async function effectiveRequester(bound, cfg, auth = ownerAuth, deps = {}
 export function makeRetryHandler({ auth = ownerAuth } = {}) {
   return async ctx => {
     const [op, id] = String(ctx?.callback?.payload ?? '').split(':');
-    if (!['r','x'].includes(op) || !id) return { handled: false };
+    if (!['r','x','t'].includes(op) || !id) return { handled: false };
+    if (op === 't') return { handled: true };
     const chatId = String(ctx?.callbackMessage?.chatId ?? ctx?.conversationId ?? '').replace(/^(telegram:)?(group:|user:|chat:)?/, '').split(':')[0];
     if(op==='x'){
       const rejected=auth.rejectTap({id,senderId:ctx?.senderId,chatId});

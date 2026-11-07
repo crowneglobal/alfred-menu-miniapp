@@ -55,6 +55,8 @@ test('group uses a direct Main Mini App link in the source chat, bound to its ex
     assert.match(id, /^[A-Za-z0-9_-]{32}$/); assert.equal(group.message_thread_id, TOPIC);
     assert.deepEqual(group.reply_parameters, { message_id: Number(MESSAGE) });
     assert.match(group.reply_markup.inline_keyboard[0][0].url, /^https:\/\/t\.me\/Alfred4bot\/app\?startapp=pin_[A-Za-z0-9_-]{32}&mode=compact$/);
+    assert.equal(group.reply_markup.inline_keyboard[0][0].text, 'Submit Pin');
+    assert.equal(group.text, '<a href="tg://user?id=1078092674">@dro238</a> Alfred needs to view message history above.');
     assert.equal('web_app' in group.reply_markup.inline_keyboard[0][0], false);
     assert.doesNotMatch(group.reply_markup.inline_keyboard[0][0].url, /[?&]start=/, 'the old DM deep link is removed');
     assert.doesNotMatch(JSON.stringify(t.calls), new RegExp(PIN));
@@ -100,7 +102,7 @@ test('expired challenge and expired or forged Telegram initData are rejected', a
   try {
     await assert.rejects(t.auth.require({ chatId:GROUP,threadId:TOPIC,owners:[DARREN],purpose:'p' },cfg),/OWNER_PIN_REQUIRED/);
     const { id } = challengeFrom(t.calls), handler=createPinMiniAppHandler({auth:t.auth,token:()=>TOKEN,now:t.c.now});
-    const old=launchData(DARREN,id,t.c.now); t.c.add(60*60_000);
+    const old=launchData(DARREN,id,t.c.now); t.c.add(12*60*60_000);
     assert.equal((await invoke(handler,{initData:launchData(DARREN,id,t.c.now),body:{challenge:id,pin:PIN}})).status,410);
     assert.equal((await invoke(handler,{initData:old,body:{challenge:id,pin:PIN}})).status,401);
     const forged=new URLSearchParams(launchData(DARREN,id,t.c.now));forged.set('user',JSON.stringify({id:Number(FIO)}));
