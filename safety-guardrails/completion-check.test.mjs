@@ -81,3 +81,45 @@ test('talking about mock-ups without attaching or linking them is a hand-back', 
   assert.equal(handsBack('I checked the revised mockups: they incorrectly turn metrics into cards.'), true);
   assert.equal(handsBack('Three layouts, pick one:\n1. MEDIA:/tmp/openclaw/banking-676-mockups/collapsed.png\n2. https://bank.local/preview/2\nDarren, pick 1 or 2.'), false);
 });
+
+// 2026-11-07 (chat -1001719772955 msg 1100): "Checking who received that $151 and pulling the payment evidence, ~5 min."
+// was the whole turn: no work after it, no worker, no answer ever. Such a turn is sent back once to do the work.
+import { HOLLOW_PROMISE_REVIEW } from './completion-check.mjs';
+import { INTERIM_VECTORS } from './interim-status.mjs';
+import { readFile } from 'node:fs/promises';
+const HOLLOW = 'Checking who received that $151 and pulling the payment evidence, ~5 min.';
+test('a turn that ends on an interim status without a worker is revised once to do the work', () => {
+  const h = harness();
+  const r = h.finalize(HOLLOW);
+  assert.equal(r?.retry?.idempotencyKey, 'alfred-hollow-promise-v1');
+  assert.equal(r.retry.instruction, HOLLOW_PROMISE_REVIEW);
+  assert.equal(h.logs.at(-1).event, 'hollow_promise_review');
+  assert.notEqual(h.finalize(HOLLOW)?.retry?.idempotencyKey, 'alfred-hollow-promise-v1', 'one revise per turn');
+});
+test('the same line after starting a worker or a background job passes; a result is never a hollow promise', () => {
+  for (const code of [SPAWN, "return await exec({command:'codex run fix', background:true});"]) {
+    const h = harness(); h.tool(code);
+    assert.notEqual(h.finalize('Making declined amounts red, with a “Declined” note and the actual reason/code where available. About 10 minutes.')?.retry?.idempotencyKey, 'alfred-hollow-promise-v1');
+  }
+  assert.notEqual(harness().finalize('No. That $150 attempt on June 29, 2024 was declined on Mastercard ending 1066.')?.retry?.idempotencyKey, 'alfred-hollow-promise-v1');
+});
+test('an interim sent as its own message then a silent end is hollow; work after it is not', () => {
+  const run = (afterSend) => {
+    const hooks = {};
+    registerCompletionCheck({ on: (name, fn) => { hooks[name] = fn; } }, { log: () => {} });
+    hooks.before_prompt_build({}, ctx);
+    hooks.after_tool_call({ toolName: 'message', params: { action: 'send', target: '-1003975667535:topic:1', message: HOLLOW }, result: { ok: true } }, ctx);
+    if (afterSend) hooks.after_tool_call({ toolName: 'exec', params: { code: READ }, result: { ok: true } }, ctx);
+    return hooks.before_agent_finalize({ lastAssistantMessage: 'NO_REPLY' }, ctx)?.retry?.idempotencyKey;
+  };
+  assert.equal(run(false), 'alfred-hollow-promise-v1');
+  assert.notEqual(run(true), 'alfred-hollow-promise-v1');
+});
+test('the interim definition is the bridge\'s, verbatim, and its shared vectors hold', async () => {
+  for (const [text, interim] of INTERIM_VECTORS) {
+    const h = harness();
+    assert.equal(h.finalize(text)?.retry?.idempotencyKey === 'alfred-hollow-promise-v1', interim, text);
+  }
+  const bridge = await readFile('/Users/alfredo/.openclaw/workspace/projects/alfred-coding-bridge/interim-status.mjs', 'utf8').catch(() => null);
+  if (bridge !== null) assert.equal(await readFile(new URL('./interim-status.mjs', import.meta.url), 'utf8'), bridge);
+});

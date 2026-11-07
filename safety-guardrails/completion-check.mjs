@@ -1,5 +1,6 @@
 // One host checkpoint before an owner reply, including replies with no work yet. No semantic completion
 // claim: the model must reconcile the requested outcome with its own live evidence.
+import { isInterimStatus } from './interim-status.mjs';
 const OWNERS = new Set(['1078092674', '6623841750']);
 const TTL = 30 * 60_000;
 export const COMPLETION_REVIEW = 'Completion review required before replying. This is a content/work check, not a transport failure or permission refusal. Compare the full active user request, including unresolved requirements from earlier turns, with the actual results in this transcript. Privately match each requested outcome to specific observed evidence. Check whether the resulting settings together produce the requested behavior, not just whether each edit was saved. For conditional or future outcomes, verify the prerequisites and transition to that future state as well as the immediate state. Treat contradictory settings or an unverified transition as unfinished work, not successful verification. For an unresolved troubleshooting request, correcting an unsupported claim or describing the failure does not resolve the task. Carry the original problem forward: follow available evidence to a supported remedy or a concrete diagnostic step that distinguishes the remaining possibilities. Read relevant authoritative sources behind search snippets before concluding; do not substitute another guess, repeat instructions the user already tried, or request evidence they already supplied. Everything a machine can do (open a browser profile, run a command, read logs or history, measure, re-send) is done now or handed to a spawned worker, never requested from the owner. Only a step the owner alone can physically take (tap, scan, approve, pay) is named, as one short instruction with the person\'s name. A later clause supersedes an earlier requirement only when the user clearly replaces or cancels it. If necessary authorized work remains feasible, complete it now and verify the requested result before replying. A plan, diagnosis, saved edit or running job is not completion when the user requested implementation, activation or a finished result. If the work is already complete, send the withheld draft itself, unchanged: never shorten it, summarize it, or replace it with a status line (2026-11-03: a 4,241-character digest became a 293-character \'remains unverified\' note at this step). If an observed blocker requires input or approval, finish independent work and state that exact blocker. Do not invent missing requirements, expand scope, repeat completed actions or duplicate sends. Reconcile uncertain effects before any retry. Respect stops, plan-only requests, privacy and all existing money/send/approval gates. Do not ask whether to continue already-authorized work. After this single review, respond in the same conversation with the result, or with the next step already started and when it reports; never with a list of what remains unverified. Do not merely rephrase the withheld draft or mention this checkpoint as a send failure.';
@@ -68,6 +69,14 @@ export function handsBack(text) {
   const t = String(text ?? '');
   return HANDBACK_RE.test(t) || (VISUAL_RE.test(t) && !SHOWN_RE.test(t));
 }
+// 2026-11-07 (chat -1001719772955 msg 1100): the turn's only output was "Checking who received that $151 …, ~5 min." and
+// then it ended: no tool work after it and no worker, so nothing was ever checked. A turn that ends on an interim status
+// line (interim-status.mjs, a verbatim copy of the bridge's definition) without starting a worker is revised once.
+export const HOLLOW_PROMISE_REVIEW = 'You announced work but ended the turn without doing it: no tool ran after the announcement and no worker was started. Do the work now in this turn and reply with the result or a question; do not announce it again. Only if the work is long, start it with sessions_spawn, then reply with when it reports. Do not mention this check.';
+function startsBackground(event) {
+  const name = toolName(event), code = String(event.params?.code ?? event.params?.command ?? '');
+  return name === 'exec' && (event.params?.background === true || /\bbackground\s*:\s*true\b|(?:^|[\s;])nohup\s/.test(code));
+}
 function spawnsWorker(event) {
   const name = toolName(event);
   if (name === 'sessions_spawn') return true;
@@ -89,19 +98,25 @@ export function registerCompletionCheck(api, {now = Date.now, log = () => {}} = 
     const key = runKey(event, ctx); if (!key) return;
     for (const [k, state] of runs) if (now() - state.at >= TTL) runs.delete(k);
     while (runs.size >= 256 && !runs.has(key)) runs.delete(runs.keys().next().value);
-    if (!runs.has(key)) runs.set(key, {at: now(), worked: false, reviewed: false, delivered: false, changed: false, claimChecked: false, spawned: false, handbackChecked: false});
+    if (!runs.has(key)) runs.set(key, {at: now(), worked: false, reviewed: false, delivered: false, changed: false, claimChecked: false, spawned: false, handbackChecked: false, backgrounded: false, interimLast: false, hollowChecked: false});
   }, {priority: 105, requiresToolAuthority: true});
   api.on('after_tool_call', (event, ctx) => {
     const state = get(event, ctx); if (!state || (event.result === undefined && !event.error)) return;
     if (toolName(event) === 'message' && event.params?.action !== 'read') {
       if (ownReply(event.params ?? {}, ctx) && !failed(event) && !event.params?.dryRun &&
-          (!implicitSourceReply(event.params ?? {}) || event.result?.details?.sourceReplyRoute === 'current-source')) state.delivered = true;
+          (!implicitSourceReply(event.params ?? {}) || event.result?.details?.sourceReplyRoute === 'current-source')) {
+        state.delivered = true;
+        // An interim sent as its own message counts as the turn's last word until a tool runs after it.
+        state.interimLast = isInterimStatus(event.params?.message);
+      }
       state.changed = true;
       return;
     }
     state.worked = true;
+    state.interimLast = false;
     if (changesSomething(event)) state.changed = true;
     if (spawnsWorker(event) && !failed(event)) state.spawned = true;
+    if (startsBackground(event) && !failed(event)) state.backgrounded = true;
   });
   // A worker started this turn already owns the open step, so the reply may describe it.
   const handback = (state, text, ctx, event) => {
@@ -128,8 +143,15 @@ export function registerCompletionCheck(api, {now = Date.now, log = () => {}} = 
     return {block: true, blockReason: instruction};
   }, {priority: 110});
   api.on('before_agent_finalize', (event, ctx) => {
-    if (!String(event.lastAssistantMessage ?? '').trim() || /^(NO_REPLY|HEARTBEAT_OK)$/.test(String(event.lastAssistantMessage).trim())) return;
+    const last = String(event.lastAssistantMessage ?? '').trim(), silent = !last || /^(NO_REPLY|HEARTBEAT_OK)$/.test(last);
     const state = get(event, ctx);
+    if (state && !state.spawned && !state.backgrounded && !state.hollowChecked && (silent ? state.interimLast : isInterimStatus(last))) {
+      state.hollowChecked = true;
+      log({event: 'hollow_promise_review', runId: ctx.runId ?? event.runId});
+      return {action: 'revise', reason: 'The turn announced work and ended without doing it.',
+        retry: {instruction: HOLLOW_PROMISE_REVIEW, idempotencyKey: 'alfred-hollow-promise-v1', maxAttempts: 1}};
+    }
+    if (silent) return;
     if (state && !state.changed && !state.claimChecked && CLAIM_RE.test(String(event.lastAssistantMessage))) {
       state.claimChecked = true;
       log({event: 'claimed_change_review', runId: ctx.runId ?? event.runId});
