@@ -1,6 +1,7 @@
 import { validatedCronScriptTool, validateCronScriptPayload, requiresCronScriptPreflight } from "./cron-script-provenance.js";
 import { describeManualParams, describeManualPayload } from "./manual-payload.js";
 import { issueManualPreflight, consumeManualPreflight } from "./manual-preflight.js";
+import { issueOwnerSendPreflight, consumeOwnerSendPreflight, OWNER_PREFLIGHT_REASON } from "./owner-send-preflight.js";
 import { validatedCronProvenance } from "./cron-provenance.js";
 import { decide, isAutomationSession, recordInbound, recordInboundState, recordAutomationSession, recordAutomationBreadcrumb, automationBreadcrumbAge, recordTopicName, lookupTopicName, detectTrigger, parseTarget, parseSessionKey, logLine, readConfig, threadKey, recordInboundMessage, isAddressedToAlfred, hasGuestSyncMarker, hasSyncSignal, isCommand, recordSyncedThread, resetTurnSends, rapidFireCheck, recordSelfMessage, replyTargetsSelf, isOwnerSender, isOwnerBridgeSender, recordOwnerAddressed, looksLikeMirroredHelperInbound, lookupAddressed, lookupParent, nativeOwnerRequestDispatch, ownerQueueCardDedupContent, stampTurnAddressed, clearTurnAddressed, sweepTurnAddressed, recordCallbackInbound, lookupCallbackInbound, turnAddressedFor, recordOriginatedThread, recordFscTrigger, fscTriggerFresh, crashReasonFor, failureNoticeRewrite, isFailureOrEmptyNotice, looksLikePostSendNarration, noteToolSend, recentToolSend, isEmptyAnswerNotice, recordInboundExplicitness, latestInboundUnaddressed, stripBareTelegramIds, hyperlinkOutbound } from "./rules.js";
 import { readdirSync, statSync, unlinkSync, writeFileSync } from "node:fs";
@@ -482,6 +483,22 @@ export function register(api) {
         }
       }
       issueManualPreflight({ event, ctx, decision: d, isAutomation: Boolean(scriptProof) || isAutomationSession(sessionKey), cronDedupReserved: false });
+      // Cross-worker gap (Fiorella topic 793, 2026-11-07): this hook authenticated an
+      // owner who opened THIS run (turnSender) and allowed the send as owner-addressed,
+      // but message_sending runs in a worker without the sessionKey/turn stamp and
+      // re-judges the identical payload as unsolicited → cancel. Mint a single-use,
+      // content+anchor-bound receipt carrying this authenticated verdict so the sending
+      // gate can honor the owner authorization already proved here. Interactive sends
+      // only (never automation, which rides its own core-owned provenance).
+      if (!scriptProof && !isAutomationSession(sessionKey)
+          && d.allow && d.reason === OWNER_PREFLIGHT_REASON
+          && isOwnerSender(readConfig(), turnSender?.senderId)) {
+        const issued = issueOwnerSendPreflight({
+          channel, conv, content: p.message, replyTo, threadId: p.threadId,
+          accountId: ctx?.accountId ?? null, ownerSenderId: turnSender.senderId, decision: d,
+        });
+        if (issued) logLine({ event: "owner_send_preflight_issued", via: "before_tool_call", channel, conv, threadId: p.threadId ?? null, replyTo: replyTo ?? null, by: turnSender.senderId });
+      }
       return;
     } catch (e) {
       logLine({ event: "error", via: "before_tool_call", error: String(e?.message || e) });
@@ -755,6 +772,24 @@ export function register(api) {
         senderId: turnSender?.senderId ?? null,
       });
       if (!d.allow && channel === "telegram" && bridgeStandaloneCard({ conv, threadId, content })) d = { ...d, allow: true, reason: "bridge_standalone_card" };
+      // Honor the owner authorization before_tool_call already proved for this exact
+      // payload (owner-send-preflight.js). Bound to rawContent (the body as the owner's
+      // run emitted it, before id/hyperlink rewrites) + chat + reply anchor; single-use.
+      // A non-owner send never minted the receipt, and any altered chat/content/anchor
+      // or a stale/replayed receipt fails the binding, so loose-post protection stands.
+      if (!d.allow && channel === "telegram") {
+        let ownerPreflightReject;
+        const ok = consumeOwnerSendPreflight(
+          { channel, conv, content: rawContent, replyTo: replyToId, threadId, accountId: ctx?.accountId ?? null },
+          reason => { ownerPreflightReject = reason; },
+        );
+        if (ok) {
+          d = { ...d, allow: true, reason: ok.reason };
+          logLine({ event: "owner_send_preflight_allow", via: "message_sending", channel, conv, threadId: threadId ?? null, replyToId: replyToId ?? null, by: ok.by });
+        } else if (ownerPreflightReject && ownerPreflightReject !== "receipt_missing") {
+          logLine({ event: "owner_send_preflight_reject", via: "message_sending", channel, conv, threadId: threadId ?? null, reason: ownerPreflightReject });
+        }
+      }
       logLine({
         event: d.allow ? "allow" : (shadow ? "announce_gate_detect" : "announce_gate_block"),
         via: "message_sending", reason: d.reason, channel, conv,
