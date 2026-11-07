@@ -263,6 +263,19 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
           if(title){source={...source,chatName:title};lastText.set(topicKey(chatId,threadId),source);}
         }
         prompt=allowed?sourcePrompt({source,targetGroupTitle,targetUrl,privatePeerId:botPeerId(token),setup}):null;
+        if(!prompt&&String(chatId).startsWith('-')){
+          // Darren 2026-11-07 (t.me/c/2592331261/54): a missing record of the original message must not block the
+          // owner. Fall back to the verified group title + what is being unlocked; refuse only if the group can't be verified.
+          const chatInfo=await botCall(fetchImpl,token,'getChat',{chat_id:String(chatId)}).catch(()=>null);
+          const title=safeText(chatInfo?.title,160);
+          if(title){
+            const groupUrl=/^-100\d+$/.test(String(chatId))?`https://t.me/c/${String(chatId).slice(4)}/${threadId!=null&&Number(threadId)>1?`${Number(threadId)}/`:''}1`:null;
+            const where=groupUrl?`<a href="${html(groupUrl)}">${html(title)}</a>`:html(title);
+            const requester=OWNER_NAMES.get(String(owners[0]))||'Requestor';
+            prompt={parse_mode:'HTML',text:(setup?'To keep your history private, pick a PIN of 6 to 12 numbers and just send it to me as your next message.':`${html(requester)} needs to review message history from ${where} please type your 6 digit pin.`)+`\nRequest: “${html(safeText(purpose)||'message history')}”`};
+            console.warn(`[safety-guardrails] PIN prompt without recorded source message (chat ${chatId}, thread ${threadId??'-'}): using group title fallback`);
+          }
+        }
         if(!prompt)throw Error('OWNER_PIN_PROVENANCE_UNAVAILABLE: the original request, source location or direct Telegram link could not be verified, so no PIN prompt was sent and nothing was read.');
       }
       list.push({id:requestId,chatId:String(chatId),threadId,purpose,expires:now()+PENDING_TTL_MS});pending.set(ownerId,list);

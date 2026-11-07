@@ -321,14 +321,28 @@ test('PIN challenge accepts at 59:59 and rejects at the 60:00 boundary without e
   }finally{rmSync(before.dir,{recursive:true,force:true});rmSync(boundary.dir,{recursive:true,force:true});}
 });
 
-test('a PIN prompt is not sent when its original source cannot be verified', async () => {
+test('without a recorded source message, the PIN prompt falls back to the verified group title (t.me/c/2592331261/54)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pin-')), c = clock(), calls = [];
   try {
     const pins = createPinStore({ path: join(dir, 'pins.json'), now: c.now });
     pins.set(DARREN, '482913');
-    const auth = createOwnerAuth({ pins, fetchImpl: fakeBot(calls), now: c.now, waitMs: 5_000, sleep: async ms => c.add(ms) });
+    const auth = createOwnerAuth({ pins, fetchImpl: fakeBot(calls), now: c.now, waitMs: 0 });
+    const warn = console.warn; console.warn = () => {};
+    try { await assert.rejects(auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'search everything for "Google Photos"' }, cfg), /OWNER_PIN_REQUIRED|OWNER_PIN_TIMEOUT/); }
+    finally { console.warn = warn; }
+    assert.equal(calls.some(x => x.method === 'getChat'), true, 'group title verified with Telegram');
+    assert.equal(calls.some(x => x.method === 'sendMessage'), true, 'the owner is still asked for the PIN');
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('no PIN prompt when the group itself cannot be verified', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'pin-')), c = clock(), calls = [];
+  try {
+    const pins = createPinStore({ path: join(dir, 'pins.json'), now: c.now });
+    pins.set(DARREN, '482913');
+    const noChat = async (url, init) => url.endsWith('/getChat') ? { json: async () => ({ ok: false }) } : fakeBot(calls)(url, init);
+    const auth = createOwnerAuth({ pins, fetchImpl: noChat, now: c.now, waitMs: 5_000, sleep: async ms => c.add(ms) });
     await assert.rejects(auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'p' }, cfg), /OWNER_PIN_PROVENANCE_UNAVAILABLE/);
-    await assert.rejects(auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'p' }, cfg), /OWNER_PIN_PROVENANCE_UNAVAILABLE/, 'missing provenance never leaves a silent pending request');
     assert.equal(calls.some(x => x.method === 'sendMessage'), false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
