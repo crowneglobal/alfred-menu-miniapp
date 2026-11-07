@@ -17,8 +17,11 @@ export function checkCodingHandoff(event) {
     r && typeof r.source === 'string' && r.source.trim() &&
     typeof r.quote === 'string' && r.quote.trim() &&
     Array.isArray(r.checks) && r.checks.length > 0 && r.checks.every(c => typeof c === 'string' && c.trim()));
-  if (valid) return;
-  return { block: true, blockReason: 'Coding handoff lacks source requirements. Read the original authorized request, then retry with <source_requirements>[{"source":"message reference","quote":"verbatim owner instruction","checks":["observable acceptance check, including removals"]}]</source_requirements>. Do not ask the owner to reauthorize, fabricate quotes, or substitute a nearby request. This validates structure only; verify the source and completeness yourself.' };
+  if (!valid) return { block: true, blockReason: 'Coding handoff lacks source requirements. Read the original authorized request, then retry with <source_requirements>[{"source":"message reference","quote":"verbatim owner instruction","checks":["observable acceptance check, including removals"]}]</source_requirements>. Do not ask the owner to reauthorize, fabricate quotes, or substitute a nearby request. This validates structure only; verify the source and completeness yourself.' };
+  const ownerNamedClaude = rows.some(r => /\b(?:claude(?:\s+code)?|fable)\b/i.test(r.quote));
+  if (/claude-fable/i.test(String(p.model ?? '')) && !ownerNamedClaude) {
+    return { block: true, blockReason: 'Coding handoff chose Fable without an owner request. Retry this same sessions_spawn with model openai/gpt-6.1-sol. Claude or Fable is allowed only when the owner names it in the source requirement.' };
+  }
 }
 export function registerInstructionHandoff(api) {
   api.on('before_prompt_build', () => ({appendSystemContext: INSTRUCTION_HANDOFF_POLICY}), {priority: 105});

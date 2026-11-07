@@ -62,6 +62,11 @@ test('the same gap after a worker was started this turn passes through', () => {
   assert.notEqual(r?.retry?.idempotencyKey, 'alfred-handback-v1');
   assert.equal(h.logs.some(l => l.event === 'handback_review'), false);
 });
+test('the hand-back recovery starts coding work on Sol and replaces a silent worker after 90 seconds', () => {
+  assert.match(HANDBACK_REVIEW, /openai\/gpt-6\.1-sol for coding/);
+  assert.match(HANDBACK_REVIEW, /no tool call, file change or other observable progress after 90 seconds is stalled/);
+  assert.doesNotMatch(HANDBACK_REVIEW, /claude-fable-5 unless the request names one/);
+});
 test('a hand-back in an explicit group send is held once, then not again', () => {
   const hooks = {}, logs = [];
   registerCompletionCheck({ on: (name, fn) => { hooks[name] = fn; } }, { log: entry => logs.push(entry) });
