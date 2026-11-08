@@ -6,14 +6,16 @@
 // DRO 2026-11-07 ("it's not worth a ping to read"; chat -1001719772955 msgs 1094-1100): such a line goes into the owner's
 // comment instead of out as a comment, and a turn that ends on one without starting a worker is sent back to do the work.
 // Deliberately narrow, and when unsure it is not interim (the line is posted): a short, single-paragraph line with no
-// question, link, code or result word that either opens with an explicit working-on-it phrase, or opens with an action
+// question, link, code or opening verdict word that either opens with an explicit working-on-it phrase, or opens with an action
 // ("Making …", "Checking …") and names a time estimate ("~5 min", "About 10 minutes"), or opens with a checking verb and
 // trails off ("Checking…").
 const STRONG = /^(?:working on (?:it|this|that)|on it\b|still (?:working|checking|looking|on it)|give me (?:a|one|\d)|one (?:moment|sec)|hold on|bear with me|i[’']?(?:m|ll be) (?:on it|working on|checking|looking (?:into|at)|auditing|digging|investigating|reviewing|pulling|going through|setting up|running|tracing)|i[’']?ll (?:check|look into|dig into|investigate|audit|get back to you)|let me (?:check|look|dig|pull|verify|investigate|trace|see what))/iu;
 const ACTION = /^(?!(?:no|some|any|every)thing\b|morning\b|evening\b|during\b|according\b)\p{L}{3,}ing\b/iu;
 const CHECKING = /^(?:checking|looking (?:into|at)|investigating|auditing|digging into|reviewing|tracing|pulling)\b/iu;
 const ESTIMATE = /(?:~\s*|\b(?:about|roughly|around|under|within|approx(?:imately)?|eta|in)\s+)\d+(?:\s*[-–]\s*\d+)?\s*(?:s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?)\b(?!\s+ago\b)/iu;
-const RESULT = /\b(?:verified|done|live|tested)\b|^(?:no|yes)\b[.!,]/iu;
+// A result opens with its verdict ("Live", "Done.", "**Verified**", "No."); the same words inside a status line ("the live
+// login block", 2026-11-08 msg 11892) do not make it a result.
+const RESULT = /^(?:verified|done|live|tested|fixed|confirmed|no|yes)\b/iu;
 export function isInterimStatus(content) {
   const body = String(content ?? '').replace(/<footer>[\s\S]*<\/footer>\s*$/u, '').replace(/^[\s*_>]+/u, '').trim();
   if (!body || body.length > 240 || body.includes('?') || /\n\s*\n|```|https?:\/\//u.test(body) || body.split('\n').length > 2) return false;
@@ -39,7 +41,9 @@ export const INTERIM_VECTORS = Object.freeze([
   ['Working on it.\n\nHere is the full table so far:', false],
   ['Done. The report is attached. Totals match. Nothing else changed.', false],
   ['On it: https://example.com/report', false],
-  ['Pushing it live now, ~2 min.', false],
+  ['Pushing it live now, ~2 min.', true],
+  ['Checking the live login block and repairing the cause now, about 10 minutes.', true],
+  ['Live. Tested on the phone in about 2 minutes.', false],
   ['No. That $150 attempt was declined, about 5 minutes after the first.', false],
   ['**Verified**\n1. Checking took about 5 minutes.', false],
 ]);
