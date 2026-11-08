@@ -1,4 +1,5 @@
 import { createHmac, timingSafeEqual, createHash } from 'node:crypto';
+import { isAttachmentSpool } from './attachment-spool.mjs';
 import { runFixedSource } from './fixed-source.mjs';
 const allowed = new Set(['action','query','messageId','before','cursor','limit','scanLimit','order','messageRef','scope','media']);
 const positive = n => Number.isSafeInteger(n) && n > 0;
@@ -52,12 +53,13 @@ export function createTelegramSourceHistory({authorizeCurrent,authorizeMessage,r
     if(args.action==='download'&&!exact)fail('MESSAGE_REQUIRED');
     if(exact && (args.before!==undefined||args.cursor||args.action==='search'))fail('INVALID_ARGUMENTS');
     const messages=[];let examined=0,nextCursor=null,attachment,predecessor=null,started=false;
-    const deadline=AbortSignal.timeout(80000);const signal=s.signal?AbortSignal.any([s.signal,deadline]):deadline;
+    const deadline=AbortSignal.timeout(args.action==='download'?930000:80000);const signal=s.signal?AbortSignal.any([s.signal,deadline]):deadline;
     while(examined<scan && messages.length<limit){
       s.assertCurrent();signal.throwIfAborted();
       // Oldest starts in the verified predecessor, discovered by the first bounded request.
       const response=await run({scope,action:args.action,phase,offset,limit:Math.min(limit-messages.length,scan-examined),order,
         ...(query?{query}:{}),...(exact?{messageId:exact}:{})},{signal});
+      try {
       s.assertCurrent();
       if(response.ownerId!==Number(s.senderId)||response.botUserId!==s.botUserId||response.chatId!==s.chatId||response.phase!==phase||!Array.isArray(response.messages))fail('SOURCE_SCOPE_MISMATCH');
       if(phase==='current' && response.sourceChatId!==s.chatId)fail('SOURCE_SCOPE_MISMATCH');
@@ -80,12 +82,19 @@ export function createTelegramSourceHistory({authorizeCurrent,authorizeMessage,r
             messageUrl:m.sourceChatId.startsWith('-100')?`https://t.me/c/${m.sourceChatId.slice(4)}/${m.messageId}`:null}};
         messages.push(pub);
         if(args.action==='download'){
-          if(typeof response.dataBase64!=='string')fail('ATTACHMENT_UNAVAILABLE');
-          const bytes=Buffer.from(response.dataBase64,'base64');
-          if(!bytes.length||bytes.length>20*1024*1024||bytes.length!==m.attachment?.size)fail('ATTACHMENT_SIZE_CHANGED');
+          const spool=response.attachmentSpool;
+          let source, size, sha256;
+          if(isAttachmentSpool(spool)) {
+            if(response.downloadedSize!==m.attachment?.size)fail('ATTACHMENT_SIZE_CHANGED');
+            ({size,sha256}=await spool.inspect(m.attachment.size,signal));source=spool;
+          } else {
+            if(typeof response.dataBase64!=='string')fail('ATTACHMENT_UNAVAILABLE');
+            source=Buffer.from(response.dataBase64,'base64');size=source.length;
+            if(!size||size>20*1024*1024||size!==m.attachment?.size)fail('ATTACHMENT_SIZE_CHANGED');
+            sha256=createHash('sha256').update(source).digest('hex');
+          }
           if(!await reauthorizeCurrent(s))fail('CURRENT_POLICY_DENIED');s.assertCurrent();
-          const sha256=createHash('sha256').update(bytes).digest('hex');
-          attachment={...await publishAttachment(bytes,pub),sha256,size:bytes.length,visualIdentityVerified:false};
+          attachment={...await publishAttachment(source,pub),sha256,size,visualIdentityVerified:false};
         }
       }
       if(exact)break;
@@ -96,6 +105,7 @@ export function createTelegramSourceHistory({authorizeCurrent,authorizeMessage,r
       else if(order==='oldest'&&phase==='predecessor'){phase='current';offset=0;}
       else {nextCursor=null;break;}
       nextCursor=sign({kind:'page',binding,q,phase,offset});
+      } finally { if(isAttachmentSpool(response.attachmentSpool)) await response.attachmentSpool.cleanup(); }
     }
     if(!await reauthorizeCurrent(s))fail('CURRENT_POLICY_DENIED');s.assertCurrent();signal.throwIfAborted();
     return {ok:true,messages,nextCursor,...(attachment?{attachment}:{}),coverage:{source:'telegram-owner-original',examinedCount:examined,scope:searchScope,media,authorScope:s.senderId==='1078092674'?'authenticated-all-authors':'own-author',attachmentContentsSearched:false,

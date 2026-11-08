@@ -1,6 +1,7 @@
+import { isAttachmentSpool } from './retrieval/attachment-spool.mjs';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { setTelegramRuntime } from '/opt/homebrew/lib/node_modules/openclaw/dist/extensions/telegram/runtime-setter-api.js';
-import { mkdirSync, realpathSync, writeFileSync, lstatSync } from 'node:fs';
+import { mkdirSync, realpathSync, writeFileSync, lstatSync, unlinkSync } from 'node:fs';
 import { join, isAbsolute, relative, sep } from 'node:path';
 import { OWNERS, logRegisteredUse, notifyDarren } from './registered-search-log.mjs';
 import { ownerAuth, effectiveRequester, requireOwnerCode } from './owner-code.mjs';
@@ -76,7 +77,7 @@ function contained(root, file) {
   return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
 }
 
-function attachmentPublisher(ctx, assertCurrent) {
+function attachmentPublisher(ctx, assertCurrent, signal) {
   return async (bytes, info) => {
     const root = realpathSync(ctx.workspaceDir);
     if (ctx.fsPolicy?.root && realpathSync(ctx.fsPolicy.root) !== root) throw Error('SOURCE_ATTACHMENT_WORKSPACE_POLICY');
@@ -93,7 +94,9 @@ function attachmentPublisher(ctx, assertCurrent) {
     const extension = ({ 'image/jpeg': '.jpg', 'image/png': '.png', 'application/pdf': '.pdf', 'image/webp': '.webp' })[mime] ?? '.bin';
     const filename = join(directory, `${info.provenance.chatId}_${info.messageId}_${randomUUID()}${extension}`);
     assertCurrent();
-    writeFileSync(filename, bytes, { flag: 'wx', mode: 0o600 });
+    if (isAttachmentSpool(bytes)) await bytes.copyTo(filename, signal);
+    else writeFileSync(filename, bytes, { flag: 'wx', mode: 0o600 });
+    try { assertCurrent(); } catch (error) { unlinkSync(filename); throw error; }
     return { path: filename, mime, originalFilename: info.attachment?.name ?? null };
   };
 }
@@ -153,7 +156,7 @@ export function makeSourceHistoryFactory({ createReader, nativeLoader = loadNati
           };
           notifyDarren(cfg, logRegisteredUse({ senderId: requester, chatId: bound.chatId, threadId: bound.threadId, tool: TOOL_NAME, action: args.action, query: args.query })).catch(() => {});
           const reader = await createReader({ authorizeCurrent, authorizeMessage, reauthorizeCurrent,
-            publishAttachment: publish ?? attachmentPublisher(ctx, assertCurrent), cursorKey: CURSOR_KEY, signal });
+            publishAttachment: publish ?? attachmentPublisher(ctx, assertCurrent, signal), cursorKey: CURSOR_KEY, signal });
           const result = await reader(args);
           assertCurrent();
           return { content: [{ type: 'text', text: JSON.stringify(result) }], details: result };
