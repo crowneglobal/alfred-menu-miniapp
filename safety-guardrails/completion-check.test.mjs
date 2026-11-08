@@ -181,3 +181,27 @@ test('a status-only reply while an earlier job runs is dropped, not redone; good
     assert.doesNotMatch(String(h.finalize(good)?.retry?.idempotencyKey), /handback|status-only/, good);
   }
 });
+
+// 2026-11-08 (Darren, Peggy's banking login; AGENTS.md rule 0d): a result listed test/deploy proof in unnumbered lines.
+import { formatProblem, REPLY_FORMAT_REVIEW } from './completion-check.mjs';
+const BAD_FORMAT = "Banking repair\nG. (@crownetreasury login): The missing Telegram-to-banking link is repaired. A separate password-login crash was also fixed.\nThe repair is deployed, focused tests passed, and Banking’s health check returned 200. Normal login security and other users’ restrictions remain. No money was moved.\nPeggy, close and reopen Banking, then try signing in again.";
+const GOOD_FORMAT = "G. Banking Login Repair (@crownetreasury login):\n1. The missing Telegram-to-banking link is repaired.\n2. A separate password-login crash was also fixed.\n3. Normal login security and other users' restrictions remain and were verified secure. No money was moved.\n4. Peggy, please test your login, close and reopen Banking.";
+test('a result with test/deploy proof in unnumbered lines is revised once per turn; the correct version passes', () => {
+  const h = harness();
+  const r = h.finalize(BAD_FORMAT);
+  assert.equal(r?.retry?.idempotencyKey, 'alfred-reply-format-v1');
+  assert.equal(r.retry.instruction, REPLY_FORMAT_REVIEW);
+  assert.equal(h.logs.at(-1).event, 'reply_format_review');
+  assert.notEqual(h.finalize(BAD_FORMAT)?.retry?.idempotencyKey, 'alfred-reply-format-v1', 'one revise per turn');
+  assert.equal(harness().finalize(GOOD_FORMAT), undefined);
+});
+test('one-sentence answers, "Live.", questions and code blocks pass; unnumbered multi-fact prose does not', () => {
+  for (const ok of ['Peggy, close and reopen Banking, then try signing in again.', 'Live.',
+    'Which login is failing for Peggy? The password one or the Telegram one? Or both of them at the same time, on every device she has tried so far today?',
+    'Live. Run this to check it yourself:\n```\nheroku releases -a crowne-cards # deployed v412\n```']) {
+    assert.equal(formatProblem(ok), null, ok);
+    assert.notEqual(harness().finalize(ok)?.retry?.idempotencyKey, 'alfred-reply-format-v1', ok);
+  }
+  assert.equal(formatProblem('The missing Telegram-to-banking link is repaired. A separate password-login crash was also fixed. Normal login security and other users’ restrictions remain. Peggy, close and reopen Banking.'), 'unnumbered');
+  assert.equal(formatProblem('Live. 12 tests passed.'), 'proof');
+});

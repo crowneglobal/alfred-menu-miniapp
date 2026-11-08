@@ -130,6 +130,23 @@ function spawnsWorker(event) {
 function failed(e) {
   return !!e.error || e.result?.isError === true || e.result?.details?.ok === false || !!e.result?.details?.error;
 }
+// 2026-11-08 (Darren, Peggy's banking login; workspace AGENTS.md rule 0d): a result went out as "Banking repair\nG. (…):
+// … repaired. … also fixed.\nThe repair is deployed, focused tests passed, and Banking's health check returned 200. …"
+// "Live" already means tested, so test/deploy proof is never listed, and a result with several facts goes as numbered
+// points, one fact each, the person's action last. Rules alone did not stick; one revise per turn enforces it.
+// Accepted edge: a reply that discusses a health check or deployment as its subject (not as proof) is revised once too.
+const PROOF_RE = /\b(?:tests?|specs?)\s+(?:passed|pass|green)\b|\bfocused\s+tests\b|\b\d+\s+(?:tests?|checks?)\s+(?:pass|passed)\b|\bhealth\s?check|\breturned\s+200\b|(?<!\b(?:not|never|n['’]t)\s+(?:been\s+|yet\s+)?)\bdeployed\b/i;
+const NUMBERED_RE = /^\s*\d+[A-Z]{0,3}[.)]\s/m;
+export function formatProblem(text) {
+  const t = String(text ?? '').replace(/```[\s\S]*?(?:```|$)/g, ' ').replace(/`[^`\n]*`/g, ' ').trim();
+  if (PROOF_RE.test(t)) return 'proof';
+  if (t.length < 180 || NUMBERED_RE.test(t)) return null;
+  // Statements only: questions do not count, and a label like "G." or a fragment under three words is not a fact.
+  const statements = t.split(/(?<=[.!?])\s+|\n+/).map(x => x.trim())
+    .filter(x => /[.!]$/.test(x) && x.split(/\s+/).length >= 3);
+  return statements.length >= 3 ? 'unnumbered' : null;
+}
+export const REPLY_FORMAT_REVIEW = "Rewrite your reply for Darren's format: numbered points, one fact each, the person's next action last. Remove test/deploy proof (tests passed, health checks, deployed) — 'Live.' already means tested. Keep safety facts (verified secure, no money moved). Same content otherwise.";
 export function registerCompletionCheck(api, {now = Date.now, log = () => {}} = {}) {
   const runs = new Map();
   const get = (e, c) => {
@@ -143,7 +160,7 @@ export function registerCompletionCheck(api, {now = Date.now, log = () => {}} = 
     const key = runKey(event, ctx); if (!key) return;
     for (const [k, state] of runs) if (now() - state.at >= TTL) runs.delete(k);
     while (runs.size >= 256 && !runs.has(key)) runs.delete(runs.keys().next().value);
-    if (!runs.has(key)) runs.set(key, {at: now(), worked: false, reviewed: false, delivered: false, changed: false, claimChecked: false, spawned: false, handbackChecked: false, backgrounded: false, interimLast: false, hollowChecked: false});
+    if (!runs.has(key)) runs.set(key, {at: now(), worked: false, reviewed: false, delivered: false, changed: false, claimChecked: false, spawned: false, handbackChecked: false, backgrounded: false, interimLast: false, hollowChecked: false, formatChecked: false});
   }, {priority: 105, requiresToolAuthority: true});
   api.on('after_tool_call', (event, ctx) => {
     const state = get(event, ctx); if (!state || (event.result === undefined && !event.error)) return;
@@ -227,6 +244,14 @@ export function registerCompletionCheck(api, {now = Date.now, log = () => {}} = 
     if (open) {
       return {action: 'revise', reason: 'The reply hands the next step back to the owner.',
         retry: {instruction: open, idempotencyKey: 'alfred-handback-v1', maxAttempts: 1}};
+    }
+    // A reply already sent with the message tool is not rewritten here: revising the final text would resend it.
+    const format = state && !state.delivered && !state.formatChecked && formatProblem(last);
+    if (format) {
+      state.formatChecked = true;
+      log({event: 'reply_format_review', runId: ctx.runId ?? event.runId, problem: format});
+      return {action: 'revise', reason: 'The reply lists test/deploy proof or packs several facts into unnumbered lines.',
+        retry: {instruction: REPLY_FORMAT_REVIEW, idempotencyKey: 'alfred-reply-format-v1', maxAttempts: 1}};
     }
     const instruction = review(event, ctx, 'finalize'); if (!instruction) return;
     return {action: 'revise', reason: 'Review the requested outcome before ending this owner turn.',
