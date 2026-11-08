@@ -206,14 +206,25 @@ export function registerCompletionCheck(api, {now = Date.now, log = () => {}} = 
     return state.worked ? COMPLETION_REVIEW : NO_TOOL_REVIEW;
   };
   api.on('before_tool_call', (event, ctx) => {
-    if (toolName(event) !== 'message' || !ownReply(event.params ?? {}, ctx)) return;
-    const text = String(event.params?.message ?? '').trim();
+    if (toolName(event) !== 'message') return;
+    const p = event.params ?? {}, send = ownReply(p, ctx);
+    // A "reply" into the same conversation is a result sent mid-turn too; only the format check applies to it.
+    if (!send && !(p.action === 'reply' && ownReply({...p, action: 'send'}, ctx))) return;
+    const text = String(p.message ?? '').trim();
     if (!text || /^(NO_REPLY|HEARTBEAT_OK)$/.test(text)) return;
     const state = get(event, ctx);
-    if (state && !state.spawned && !state.backgrounded && statusOnly(text)) {
+    if (send && state && !state.spawned && !state.backgrounded && statusOnly(text)) {
       log({event: 'status_only_dropped', runId: ctx.runId ?? event.runId, phase: 'send'});
       return {block: true, blockReason: STATUS_ONLY_DROP};
     }
+    // One refusal per distinct text, at most two per turn, so a rewrite can never loop or be held twice.
+    const format = state && !state.formatRefused?.has(text) && (state.formatRefused?.size ?? 0) < 2 && formatProblem(text);
+    if (format) {
+      (state.formatRefused ??= new Set()).add(text);
+      log({event: 'reply_format_review', runId: ctx.runId ?? event.runId, problem: format, phase: 'send'});
+      return {block: true, blockReason: REPLY_FORMAT_REVIEW};
+    }
+    if (!send) return;
     const instruction = handback(state, text, ctx, event) ?? review(event, ctx, 'send'); if (!instruction) return;
     return {block: true, blockReason: instruction};
   }, {priority: 110});

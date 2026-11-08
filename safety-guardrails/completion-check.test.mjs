@@ -205,3 +205,20 @@ test('one-sentence answers, "Live.", questions and code blocks pass; unnumbered 
   assert.equal(formatProblem('The missing Telegram-to-banking link is repaired. A separate password-login crash was also fixed. Normal login security and other users’ restrictions remain. Peggy, close and reopen Banking.'), 'unnumbered');
   assert.equal(formatProblem('Live. 12 tests passed.'), 'proof');
 });
+test('a badly formatted mid-turn send or reply is refused once with the instruction; the correct resend goes out', () => {
+  for (const action of ['send', 'reply']) {
+    const hooks = {}, logs = [];
+    registerCompletionCheck({ on: (name, fn) => { hooks[name] = fn; } }, { log: entry => logs.push(entry) });
+    hooks.before_prompt_build({}, ctx);
+    const send = message => hooks.before_tool_call({ toolName: 'message', params: { action, target: '-1003975667535:topic:1', message } }, ctx);
+    assert.equal(send(BAD_FORMAT)?.blockReason, REPLY_FORMAT_REVIEW, action);
+    assert.equal(logs.at(-1).event, 'reply_format_review');
+    assert.equal(send(GOOD_FORMAT), undefined, `${action}: the corrected resend passes`);
+    assert.equal(send(BAD_FORMAT), undefined, `${action}: the same text is never held twice`);
+  }
+  const hooks = {};
+  registerCompletionCheck({ on: (name, fn) => { hooks[name] = fn; } }, { log: () => {} });
+  hooks.before_prompt_build({}, ctx);
+  assert.equal(hooks.before_tool_call({ toolName: 'message', params: { action: 'send', target: '-1003975667535:topic:1', message: GOOD_FORMAT } }, ctx), undefined);
+  assert.equal(hooks.before_tool_call({ toolName: 'message', params: { action: 'send', target: '-1003975667535:topic:1', message: BAD_FORMAT } }, { ...ctx, trigger: 'cron', runId: 'r2' }), undefined, 'cron turns are not checked');
+});
