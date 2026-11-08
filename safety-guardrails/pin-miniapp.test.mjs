@@ -42,11 +42,11 @@ const waitUntil = async predicate => { for (let i=0;i<20;i++){ if(predicate()) r
 const challengeFrom = calls => {
   const group = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === GROUP)?.params;
   const url = group?.reply_markup?.inline_keyboard?.[0]?.[0]?.url;
-  const value = new URL(url).searchParams.get('startapp');
+  const value = new URL(url).searchParams.get('start');
   return { group, id: value?.replace(/^pin_/, '') };
 };
 
-test('group uses a direct Main Mini App link in the source chat, bound to its exact topic/message', async () => {
+test('group uses a bound private deep link in the source chat, never the banking Main Mini App', async () => {
   const t = fixture();
   try {
     const pending = t.auth.require({ chatId: GROUP, threadId: TOPIC, owners: [DARREN], purpose: 'read original history' }, cfg);
@@ -54,28 +54,30 @@ test('group uses a direct Main Mini App link in the source chat, bound to its ex
     const { group, id } = challengeFrom(t.calls);
     assert.match(id, /^[A-Za-z0-9_-]{32}$/); assert.equal(group.message_thread_id, TOPIC);
     assert.deepEqual(group.reply_parameters, { message_id: Number(MESSAGE) });
-    assert.match(group.reply_markup.inline_keyboard[0][0].url, /^https:\/\/t\.me\/Alfred4bot\/app\?startapp=pin_[A-Za-z0-9_-]{32}&mode=compact$/);
+    assert.match(group.reply_markup.inline_keyboard[0][0].url, /^https:\/\/t\.me\/Alfred4bot\?start=pin_[A-Za-z0-9_-]{32}$/);
     assert.equal(group.reply_markup.inline_keyboard[0][0].text, 'Submit Pin');
     assert.equal(group.text, '<a href="tg://user?id=1078092674">@dro238</a> Alfred needs to view message history above.');
     assert.equal('web_app' in group.reply_markup.inline_keyboard[0][0], false);
-    assert.doesNotMatch(group.reply_markup.inline_keyboard[0][0].url, /[?&]start=/, 'the old DM deep link is removed');
+    assert.doesNotMatch(group.reply_markup.inline_keyboard[0][0].url, /\/app\?startapp=/, 'the banking Main Mini App route is not used');
     assert.doesNotMatch(JSON.stringify(t.calls), new RegExp(PIN));
     assert.equal(t.auth.submitChallenge(id, DARREN, PIN).ok,true); await waitUntil(()=>t.sleepers.length>0);t.sleepers.shift()();
     assert.equal(await pending, DARREN);
   } finally { t.done(); }
 });
 
-test('old private /start launch is removed and sends no DM form message', async () => {
+test('private /start is handled outside the AI and returns the secure PIN web app', async () => {
   const t = fixture({ waitMs: 0 });
   try {
     await assert.rejects(t.auth.require({ chatId: GROUP, threadId: TOPIC, owners: [DARREN], purpose: 'p' }, cfg), /OWNER_PIN_REQUIRED/);
     const { id } = challengeFrom(t.calls); let hook;
     registerOwnerCode({ config: cfg, on: (name, fn) => { if(name === 'reply_dispatch') hook = fn; }, registerCommand() {} }, { auth: t.auth, fetchImpl: fakeBot(t.calls) });
     const ctx = { recordProcessed() {}, markIdle() {}, dispatcher: { sendFinalReply() { throw Error('AI reply must not run'); } } };
-    const before=t.calls.length;
     const out = await hook({ ctx: { SenderId:DARREN, InboundAccessAuthorized:true, AccountId:'default', OriginatingChannel:'telegram', SessionKey:`agent:main:telegram:direct:${DARREN}`, BodyForCommands:`/start pin_${id}` } }, ctx);
-    assert.equal(out, undefined); assert.equal(t.calls.length,before);
-    assert.equal(t.calls.some(call=>call.params?.chat_id===DARREN&&call.params?.reply_markup?.inline_keyboard?.flat().some(button=>'web_app' in button)),false);
+    assert.equal(out.handled, true);
+    const message = t.calls.at(-1).params;
+    assert.equal(message.chat_id, DARREN);
+    assert.equal(message.reply_markup.inline_keyboard[0][0].web_app.url, `https://alfred.ai/api/pin/app?c=${id}`);
+    assert.doesNotMatch(JSON.stringify(message), new RegExp(PIN));
   } finally { t.done(); }
 });
 
@@ -86,12 +88,10 @@ test('signed identity, wrong PIN, replay, and exact once-only continuation are e
     await waitUntil(() => t.calls.some(x => x.params.chat_id === GROUP));
     const { id } = challengeFrom(t.calls), resumes = [];
     const handler = createPinMiniAppHandler({ auth:t.auth, token:()=>TOKEN, now:t.c.now, resumeRequest: async item => { resumes.push(item); return true; } });
-    assert.equal((await invoke(handler,{initData:signed(DARREN,t.c.now),body:{challenge:id,pin:PIN}})).status,403,'a signed direct-link start parameter is required');
-    assert.equal((await invoke(handler,{initData:signed(DARREN,t.c.now,{start_param:`pin_${'x'.repeat(32)}`}),body:{challenge:id,pin:PIN}})).status,403,'signed launch must match the submitted challenge');
-    assert.equal((await invoke(handler,{initData:launchData(FIO,id,t.c.now),body:{challenge:id,pin:PIN}})).status,403,'wrong signed identity');
-    assert.equal((await invoke(handler,{initData:launchData(DARREN,id,t.c.now),body:{challenge:id,pin:'111111'}})).status,401,'wrong PIN');
-    assert.equal((await invoke(handler,{initData:launchData(DARREN,id,t.c.now),body:{challenge:id,pin:PIN}})).status,200);
-    assert.equal((await invoke(handler,{initData:launchData(DARREN,id,t.c.now),body:{challenge:id,pin:PIN}})).status,409,'replay');
+    assert.equal((await invoke(handler,{initData:signed(FIO,t.c.now),body:{challenge:id,pin:PIN}})).status,403,'wrong signed identity');
+    assert.equal((await invoke(handler,{initData:signed(DARREN,t.c.now),body:{challenge:id,pin:'111111'}})).status,401,'wrong PIN');
+    assert.equal((await invoke(handler,{initData:signed(DARREN,t.c.now),body:{challenge:id,pin:PIN}})).status,200);
+    assert.equal((await invoke(handler,{initData:signed(DARREN,t.c.now),body:{challenge:id,pin:PIN}})).status,409,'replay');
     assert.equal(resumes.length,0,'live waiter, not a duplicate enqueue');
     t.sleepers.splice(0).forEach(resolve => resolve()); assert.equal(await pending,DARREN);
   } finally { t.done(); }
@@ -146,7 +146,7 @@ test('mini app is masked, no-store, and never embeds a PIN', async () => {
   const handler=createPinMiniAppHandler({auth:{}}),response=await invoke(handler,{path:'/api/pin/app',method:'GET'});
   assert.equal(response.status,200); assert.equal(response.headers['cache-control'],'private, no-store, max-age=0');
   assert.match(response.body,/type="password"/); assert.match(response.body,/inputmode="numeric"/);
-  assert.match(response.body,/tgWebAppStartParam/); assert.doesNotMatch(response.body,/searchParams\(location\.search\)\.get\('c'\)/);
+  assert.match(response.body,/URLSearchParams\(location\.search\)\.get\('c'\)/); assert.doesNotMatch(response.body,/tgWebAppStartParam/);
   assert.match(response.body,/Returning to the original chat/);
   assert.match(response.body,/never posted as a chat message/); assert.doesNotMatch(response.body,new RegExp(PIN));
 });

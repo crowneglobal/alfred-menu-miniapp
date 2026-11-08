@@ -15,8 +15,8 @@ export const PIN_FILE = join(process.env.HOME || '', '.openclaw', 'extensions', 
 // separate authorization grant, which remains 60 minutes and sliding.
 const PENDING_TTL_MS = 12 * 60 * 60_000, GRANT_TTL_MS = 60 * 60_000, PROMPT_GAP_MS = 3 * 60_000, MAX_FAILURES = 5, LOCK_MS = 15 * 60_000;
 const COUNTDOWN_STEP_MS = 60_000;
+const PIN_APP_URL = 'https://alfred.ai/api/pin/app';
 const PIN_START_PREFIX = 'pin_';
-const PIN_DIRECT_APP_URL = 'https://t.me/Alfred4bot/app?startapp=';
 // A retry button re-submits the exact original owner request through OpenClaw's own button hook (submitText).
 const RETRY_TTL_MS = 30 * 60_000, LAST_TEXT_TTL_MS = 2 * 60 * 60_000;
 export const RETRY_NAMESPACE = 'sgpin';
@@ -289,14 +289,14 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
       const prior=expecting.get(ownerId), requestIds=new Set(prior?.expires>now()?prior.requestIds:[]);requestIds.add(requestId);
       expecting.set(ownerId,{setup:setup||(prior?.setup===true&&prior.expires>now()),expires:now()+PENDING_TTL_MS,requestIds});
       if(prompt && !setup && String(chatId).startsWith('-')){
-        // A web_app inline button is private-chat only. Telegram's supported Main Mini App direct
-        // link opens in the current chat and passes the opaque challenge as signed start_param data.
+        // Telegram only permits web_app buttons in a private chat with the bot. The group URL
+        // opens a bound /start deep link; that private turn receives the secure web_app button.
         const source=lastText.get(topicKey(chatId,threadId));
         const rejectId=randomBytes(8).toString('hex'), groupRejectId=randomBytes(8).toString('hex');
         rejectButtons.set(rejectId,{ownerId:String(ownerId),recipientChatId:String(ownerId),requestId,expires:now()+PENDING_TTL_MS});
         rejectButtons.set(groupRejectId,{ownerId:String(ownerId),recipientChatId:String(chatId),requestId,expires:now()+PENDING_TTL_MS});
         const challenge=createChallenge({ownerId,requestId,chatId,threadId,messageId:source?.messageId,rejectId});
-        launchButtons.push({text:`Enter ${OWNER_NAMES.get(String(ownerId)) ?? 'owner'} PIN securely`,url:`${PIN_DIRECT_APP_URL}${PIN_START_PREFIX}${challenge}&mode=compact`,rejectId:groupRejectId});
+        launchButtons.push({text:`Enter ${OWNER_NAMES.get(String(ownerId)) ?? 'owner'} PIN securely`,url:`https://t.me/Alfred4bot?start=${PIN_START_PREFIX}${challenge}`,rejectId:groupRejectId});
         canonicalPrompt ??= prompt.text;
         prompted=true;lastPrompt.set(ownerId,now());
       }else if(prompt){
@@ -563,6 +563,14 @@ export function registerOwnerCode(api, deps) {
     const raw=[n.BodyForCommands,n.RawBody,n.Body].find(v=>typeof v==='string')??'';
     const fetchImpl=deps?.fetchImpl??globalThis.fetch;
     const tok=botToken(api.config)??botToken(deps?.readConfig?deps.readConfig():readConfigFile());
+    const start=new RegExp(`^/start(?:@\\w+)?\\s+${PIN_START_PREFIX}([A-Za-z0-9_-]{32})$`).exec(raw.trim());
+    if(start){
+      const opened=auth.openChallenge(start[1],id);
+      const text=opened.ok?'Open the secure form below. Your PIN stays out of chat and Alfred’s AI history.':opened.reason==='denied'?'This PIN request belongs to another person.':'This PIN request has expired or was already used.';
+      if(tok)await botCall(fetchImpl,tok,'sendMessage',{chat_id:id,text,...(opened.ok?{reply_markup:{inline_keyboard:[[{text:'Open secure PIN form',web_app:{url:`${PIN_APP_URL}?c=${start[1]}`}}],[{text:'Reject',callback_data:`${RETRY_NAMESPACE}:x:${opened.challenge.rejectId}`}]]}}:{})}).catch(()=>null);
+      ctx.recordProcessed?.('completed',{reason:'private_pin_miniapp_launch_handled_by_code'});ctx.markIdle?.('message_completed');
+      return {handled:true,queuedFinal:false,counts:{tool:0,block:0,final:0}};
+    }
     const response=auth.privateReply(id,raw);if(!response)return;
     // Delete the owner's PIN message right away (bots may delete incoming private messages). The hook's api.config
     // may not carry the bot token, so fall back to the config file. Never claim a deletion that didn't happen.

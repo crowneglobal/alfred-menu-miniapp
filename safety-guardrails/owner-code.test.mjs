@@ -36,8 +36,8 @@ const ctxFor = (sender, chat = GROUP) => ({ agentId: 'main', requesterSenderId: 
   deliveryContext: { channel: 'telegram', to: `telegram:${chat}`, accountId: 'default' } });
 const loadNative = async () => ({ inspectAccount: () => ({ enabled: true, configured: true, accountId: 'default', token: '1675873115:fake', config: {} }) });
 const fakeRun = runs => async p => { runs.push(p); return { ownerId: Number(p.scope.senderId), botUserId: 1675873115, messages: [], examinedCount: 0, hasMore: false }; };
-const DIRECT_PIN_RE = /^https:\/\/t\.me\/Alfred4bot\/app\?startapp=pin_[A-Za-z0-9_-]{32}&mode=compact$/;
-const challengeFromUrl = url => new URL(url).searchParams.get('startapp').replace(/^pin_/, '');
+const DIRECT_PIN_RE = /^https:\/\/t\.me\/Alfred4bot\?start=pin_[A-Za-z0-9_-]{32}$/;
+const challengeFromUrl = url => new URL(url).searchParams.get('start').replace(/^pin_/, '');
 
 test('setpin stores only a hash, private file, and refuses groups and non-owners', async () => {
   const t = setup();
