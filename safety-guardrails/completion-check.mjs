@@ -69,6 +69,36 @@ export function handsBack(text) {
   const t = String(text ?? '');
   return HANDBACK_RE.test(t) || (VISUAL_RE.test(t) && !SHOWN_RE.test(t));
 }
+// 2026-11-08 (chat -1002138349159 msg 6301): asked why a WhatsApp greeting didn't send, the reply explained the failure
+// ("…the safety check then blocked it. Your greeting was not sent.") and stopped: no fix, no next step (AGENTS.md rule 16).
+// A reply that admits a failure with no fix or next step (who + action + when) gets the same one revise as a hand-back.
+const FAILURE_RE = new RegExp([
+  String.raw`\b(?:was|were|is|are|has|have|had)\s+not\s+(?:been\s+|yet\s+)?(?:sent|delivered|done|fixed|saved|posted|created|completed|finished|received)\b`,
+  String.raw`\b(?:wasn|weren|isn|hasn|haven|hadn)['’]t\s+(?:been\s+|yet\s+)?(?:sent|delivered|done|fixed|saved|posted|created|completed|finished|received)\b`,
+  String.raw`\b(?:didn['’]t|did\s+not|never)\s+(?:go\s+(?:out|through)|get\s+(?:sent|delivered)|send|deliver|arrive|work|save|post|reach)\b`,
+  String.raw`\b(?:couldn['’]t|could\s+not|can['’]t|cannot|unable\s+to|failed\s+to)\b`,
+  String.raw`\b(?:failed|failure|failing|blocked|rejected|errored|bounced)\b`,
+].join('|'), 'i');
+// The fix or next step: an action done or under way, unless negated ("not fixed"), a time it lands, or the owner's one action.
+const NOT = String.raw`(?<!\b(?:not|never|n['’]t)\s+(?:been\s+|yet\s+)?)`;
+const FIX_RE = new RegExp([
+  NOT + String.raw`\b(?:re-?sent|resending|resend(?:ing)?\s+it|retried|retrying|re-?ran|rerunning|fixed|fixing|restored|restoring|repaired|re-?queued|sent\s+it\s+(?:again|now)|working\s+on\s+it|on\s+it)\b`,
+  String.raw`\bnow\s+(?:works|working|passes|live|goes|delivered|sent)\b|^\s*(?:live|done|fixed)\b`,
+  String.raw`\b(?:worker|job|retry|fix)\s+(?:is\s+)?(?:started|running|queued)\b|\bnext:\s`,
+  String.raw`(?:~\s*|\b(?:in|about|within|by)\s+)\d+\s*(?:s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?|am|pm)\b(?!\s+ago)`,
+  String.raw`\b(?:Darren|Fio|DRO)\s*,\s*(?:please\s+)?(?:tap|scan|approve|pay|confirm|pick|choose|reply|sign|open|send)\b`,
+].join('|'), 'im');
+export function unfixedFailure(text) {
+  const t = String(text ?? '');
+  return FAILURE_RE.test(t) && !FIX_RE.test(t);
+}
+// Internal plumbing words the owner should never have to decode (same incident); flagged inside a revise, never alone.
+const JARGON_RE = /\b(?:relay(?:ed|s)?|(?:whatsapp|message)\s+reference|safety\s+(?:check|guard)|spam\s+guard|quote[ds]?)\b/gi;
+export function jargonIn(text) {
+  return [...new Set([...String(text ?? '').matchAll(JARGON_RE)].map(m => m[0].toLowerCase()))];
+}
+export const UNFIXED_FAILURE_REVIEW = 'Your reply says something failed, was not sent, was blocked or could not be done, and stops there: no fix and no next step. Explaining a failure does not finish it. Fix it now in this turn (resend, retry, correct) and say so in a few words ("Resent it now."), or start the fix with sessions_spawn and say who does what and when ("Fixing it, ~5 min."). Only if the owner alone must act (tap, approve, pay), name him and that one action ("Darren, tap Approve."). Respect every send, money and approval gate: if a gate stopped the send, the next step is the approval it needs, never a way around it. Keep the cause to one plain sentence. Do not mention this check or ask whether to continue.';
+const jargonNote = words => words.length ? ` Also say it in plain English without these internal words: ${words.join(', ')}.` : '';
 // 2026-11-07 (chat -1001719772955 msg 1100): the turn's only output was "Checking who received that $151 …, ~5 min." and
 // then it ended: no tool work after it and no worker, so nothing was ever checked. A turn that ends on an interim status
 // line (interim-status.mjs, a verbatim copy of the bridge's definition) without starting a worker is revised once.
@@ -119,11 +149,19 @@ export function registerCompletionCheck(api, {now = Date.now, log = () => {}} = 
     if (startsBackground(event) && !failed(event)) state.backgrounded = true;
   });
   // A worker started this turn already owns the open step, so the reply may describe it.
+  // One revise per turn covers both a hand-back and an unfixed failure; the revised reply is delivered as written.
   const handback = (state, text, ctx, event) => {
-    if (!state || state.spawned || state.handbackChecked || !handsBack(text)) return;
+    if (!state || state.spawned || state.handbackChecked) return;
+    const failure = unfixedFailure(text);
+    if (!failure && !handsBack(text)) return;
     state.handbackChecked = true;
-    log({event: 'handback_review', runId: ctx.runId ?? event.runId, match: String(text).match(HANDBACK_RE)?.[0]});
-    return HANDBACK_REVIEW;
+    const jargon = jargonIn(text);
+    if (failure) {
+      log({event: 'unfixed_failure_review', runId: ctx.runId ?? event.runId, match: String(text).match(FAILURE_RE)?.[0], jargon});
+      return UNFIXED_FAILURE_REVIEW + jargonNote(jargon);
+    }
+    log({event: 'handback_review', runId: ctx.runId ?? event.runId, match: String(text).match(HANDBACK_RE)?.[0], jargon});
+    return HANDBACK_REVIEW + jargonNote(jargon);
   };
   const review = (event, ctx, phase) => {
     const state = get(event, ctx);

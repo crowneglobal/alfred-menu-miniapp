@@ -123,3 +123,31 @@ test('the interim definition is the bridge\'s, verbatim, and its shared vectors 
   const bridge = await readFile('/Users/alfredo/.openclaw/workspace/projects/alfred-coding-bridge/interim-status.mjs', 'utf8').catch(() => null);
   if (bridge !== null) assert.equal(await readFile(new URL('./interim-status.mjs', import.meta.url), 'utf8'), bridge);
 });
+
+// 2026-11-08 (chat -1002138349159 msg 6301): "what happened here" got an explanation of a failed WhatsApp greeting that
+// ended "Your greeting was not sent." with no fix or next step, in plumbing words. Sent back once; a fixed reply passes.
+import { unfixedFailure, jargonIn, UNFIXED_FAILURE_REVIEW } from './completion-check.mjs';
+const INCIDENT = "The failure started when the relay couldn't find the WhatsApp reference for the voice note you replied to. It tried sending without the quote, but reached the sender without Alejandro's contact or your account details. The safety check then blocked it. Your greeting was not sent.";
+const FIXED = "Your greeting didn't go out — I lost Alejandro's details mid-send. Resent it now ✓.";
+test('a failure report with no fix is revised once, with the jargon named; the redo is then delivered', () => {
+  const h = harness();
+  h.tool(READ);
+  const r = h.finalize(INCIDENT);
+  assert.equal(r?.retry?.idempotencyKey, 'alfred-handback-v1');
+  assert.ok(r.retry.instruction.startsWith(UNFIXED_FAILURE_REVIEW));
+  assert.match(r.retry.instruction, /internal words: relay, whatsapp reference, quote, safety check\./);
+  const log = h.logs.find(l => l.event === 'unfixed_failure_review');
+  assert.ok(log?.match);
+  assert.notEqual(h.finalize(INCIDENT)?.retry?.idempotencyKey, 'alfred-handback-v1', 'one redo, then the redo goes out');
+});
+test('a failure with a fix, or with a dated next step, and a plain success all pass', () => {
+  assert.equal(unfixedFailure(INCIDENT), true);
+  assert.equal(unfixedFailure(FIXED), false);
+  assert.equal(unfixedFailure('The send to Alejandro failed. Fixing it, ~5 min.'), false);
+  assert.equal(unfixedFailure('WhatsApp blocked the send until you approve it. Darren, tap Approve.'), false);
+  assert.equal(unfixedFailure('It was not fixed yet.'), true);
+  assert.equal(unfixedFailure('Your greeting went out to Alejandro at 9:14 and he read it.'), false);
+  assert.deepEqual(jargonIn(FIXED), []);
+  const h = harness(); h.tool(READ);
+  assert.notEqual(h.finalize(FIXED)?.retry?.idempotencyKey, 'alfred-handback-v1');
+});
