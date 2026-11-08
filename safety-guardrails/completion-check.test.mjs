@@ -151,3 +151,33 @@ test('a failure with a fix, or with a dated next step, and a plain success all p
   const h = harness(); h.tool(READ);
   assert.notEqual(h.finalize(FIXED)?.retry?.idempotencyKey, 'alfred-handback-v1');
 });
+
+// 2026-11-08 (chat -1001372947847, Peggy's banking login): four more replies that end on a gap; two good ones pass.
+import { statusOnly, STATUS_ONLY_DROP } from './completion-check.mjs';
+const STATUS = 'The repair worker is still running, with results expected in about 10 minutes. Its completion will return here automatically for review.';
+test('Peggy incident: consent pretext, owner pushed to act, and asking for what Alfred can read are each revised', () => {
+  const gaps = [
+    "Blocked on Peggy's consent to check and share her banking registration here. No account lookup or changes made.",
+    "Peggy, your login is still failing. I couldn't inspect the live login/account details from your access level. @dro238, message me directly here to resume the existing repair with owner access",
+    'I need her Telegram user ID, which I can read from her messages in this group.',
+  ];
+  for (const text of gaps) {
+    const h = harness(); h.tool(READ);
+    assert.equal(h.finalize(text)?.retry?.idempotencyKey, 'alfred-handback-v1', text);
+  }
+  assert.match(UNFIXED_FAILURE_REVIEW, /do not hold it for a third party's consent/);
+});
+test('a status-only reply while an earlier job runs is dropped, not redone; good replies pass', () => {
+  const hooks = {}, logs = [];
+  registerCompletionCheck({ on: (name, fn) => { hooks[name] = fn; } }, { log: entry => logs.push(entry) });
+  hooks.before_prompt_build({}, ctx);
+  const sent = hooks.before_tool_call({ toolName: 'message', params: { action: 'send', target: '-1003975667535:topic:1', message: STATUS } }, ctx);
+  assert.equal(sent?.blockReason, STATUS_ONLY_DROP);
+  assert.equal(logs.at(-1).event, 'status_only_dropped');
+  assert.equal(statusOnly('Working on it: repairing the login link, ~10 min.'), false, 'an interim is not this');
+  for (const good of ['Peggy, close and reopen Banking, then try signing in again.', 'The missing Telegram-to-banking link is repaired. A separate password-login crash was also fixed.']) {
+    const h = harness(); h.tool(READ);
+    assert.equal(statusOnly(good), false);
+    assert.doesNotMatch(String(h.finalize(good)?.retry?.idempotencyKey), /handback|status-only/, good);
+  }
+});

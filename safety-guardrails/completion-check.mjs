@@ -60,6 +60,10 @@ const HANDBACK_RE = new RegExp([
   String.raw`❗️?\s*(?:please\s+)?(?:open|run|send\s+me|paste|check|install|restart|try|execute|grant|enable|share)\b`,
   String.raw`\b(?:the\s+)?(?:proper\s+|right\s+)?next\s+step\s+(?:is|would\s+be|requires)\b`,
   String.raw`\bneeds?\s+(?:checking|verification|verifying|confirming)\b|\bbefore\s+I\s+can\s+confirm\b|\bstill\s+(?:pending|unfinished|open)\b`,
+  // 2026-11-08 (chat -1001372947847, Peggy's banking login): "@dro238, message me directly here to resume the repair" and
+  // "I need her Telegram user ID, which I can read from her messages" ask the owner for what the machine can do or find.
+  String.raw`\b(?:message|dm|text|ping|write\s+to)\s+me\s+(?:directly|privately|in\s+(?:a\s+)?(?:dm|private))\b`,
+  String.raw`\bI\s+need\b[^.?!\n]{0,120}?\b(?:which|that|I)\s+(?:I\s+)?can\s+(?:read|find|get|pull|look\s+up|fetch|see|check)\b`,
 ].join('|'), 'i');
 export const HANDBACK_REVIEW = 'Your reply ends on an open step instead of a result: it says something remains unverified, nothing was changed, or asks the owner to do something a machine can do. The owner does not schedule next steps. Do that step now in this turn, or start it with sessions_spawn (its own worker; use model openai/gpt-6.1-sol for coding unless the owner names another model, otherwise use the configured primary model), then reply with the result, or with "Working on it: <step>, ~X min." A coding worker with no tool call, file change or other observable progress after 90 seconds is stalled: stop it and retry once on openai/gpt-6.1-sol, never on the same stalled model. Only a step the owner alone can physically take (tap, scan, approve, pay) may be named, as one short instruction with the person\'s name. If the reply talks about mock-ups, previews, layouts or screenshots, attach them (MEDIA: path, one per option) or link them; never describe them in words. Do not restate the gap, mention this check, or ask whether to continue.';
 // A reply that talks about mock-ups or previews without attaching or linking them makes the owner ask to see them.
@@ -97,7 +101,18 @@ const JARGON_RE = /\b(?:relay(?:ed|s)?|(?:whatsapp|message)\s+reference|safety\s
 export function jargonIn(text) {
   return [...new Set([...String(text ?? '').matchAll(JARGON_RE)].map(m => m[0].toLowerCase()))];
 }
-export const UNFIXED_FAILURE_REVIEW = 'Your reply says something failed, was not sent, was blocked or could not be done, and stops there: no fix and no next step. Explaining a failure does not finish it. Fix it now in this turn (resend, retry, correct) and say so in a few words ("Resent it now."), or start the fix with sessions_spawn and say who does what and when ("Fixing it, ~5 min."). Only if the owner alone must act (tap, approve, pay), name him and that one action ("Darren, tap Approve."). Respect every send, money and approval gate: if a gate stopped the send, the next step is the approval it needs, never a way around it. Keep the cause to one plain sentence. Do not mention this check or ask whether to continue.';
+export const UNFIXED_FAILURE_REVIEW = 'Your reply says something failed, was not sent, was blocked or could not be done, and stops there: no fix and no next step. Explaining a failure does not finish it. Fix it now in this turn (resend, retry, correct) and say so in a few words ("Resent it now."), or start the fix with sessions_spawn and say who does what and when ("Fixing it, ~5 min."). Only if the owner alone must act (tap, approve, pay), name him and that one action ("Darren, tap Approve."). Respect every send, money and approval gate: if a gate stopped the send, the next step is the approval it needs, never a way around it. The owner\'s own request is the authority for his work: do not hold it for a third party\'s consent. Keep the cause to one plain sentence. Do not mention this check or ask whether to continue.';
+// 2026-11-08 (chat -1001372947847): "The repair worker is still running, with results expected in about 10 minutes. Its
+// completion will return here automatically for review." AGENTS.md rule 0b: no status-only replies while an earlier job
+// runs; the owner's status emoji already shows it. Such a reply is dropped (not sent, logged), never redone. A worker or
+// background job started in this same turn may announce itself, so the drop applies only when none was.
+const RUNNING_RE = /\b(?:still\s+(?:running|working|in\s+progress)|(?:is|are)\s+(?:still\s+)?running|results?\s+(?:are\s+)?expected|will\s+(?:return|report)\s+(?:back\s+)?(?:here\s+)?(?:automatically|when)|not\s+yet\s+(?:verified|finished|done))\b/i;
+const RESULT_WORD_RE = /\b(?:fixed|repaired|changed|found|sent|delivered|live|added|removed|updated|failed|because)\b|\?|https?:\/\/|MEDIA:/i;
+export function statusOnly(text) {
+  const t = String(text ?? '').trim();
+  return t.length <= 400 && RUNNING_RE.test(t) && !RESULT_WORD_RE.test(t) && !isInterimStatus(t);
+}
+export const STATUS_ONLY_DROP = 'Not sent: a status-only reply while a job runs (AGENTS.md rule 0b). The owner\'s status emoji already shows the work is in progress. Do not resend it or rephrase it; end this turn with NO_REPLY. Reply only when there is a real result.';
 const jargonNote = words => words.length ? ` Also say it in plain English without these internal words: ${words.join(', ')}.` : '';
 // 2026-11-07 (chat -1001719772955 msg 1100): the turn's only output was "Checking who received that $151 …, ~5 min." and
 // then it ended: no tool work after it and no worker, so nothing was ever checked. A turn that ends on an interim status
@@ -177,7 +192,12 @@ export function registerCompletionCheck(api, {now = Date.now, log = () => {}} = 
     if (toolName(event) !== 'message' || !ownReply(event.params ?? {}, ctx)) return;
     const text = String(event.params?.message ?? '').trim();
     if (!text || /^(NO_REPLY|HEARTBEAT_OK)$/.test(text)) return;
-    const instruction = handback(get(event, ctx), text, ctx, event) ?? review(event, ctx, 'send'); if (!instruction) return;
+    const state = get(event, ctx);
+    if (state && !state.spawned && !state.backgrounded && statusOnly(text)) {
+      log({event: 'status_only_dropped', runId: ctx.runId ?? event.runId, phase: 'send'});
+      return {block: true, blockReason: STATUS_ONLY_DROP};
+    }
+    const instruction = handback(state, text, ctx, event) ?? review(event, ctx, 'send'); if (!instruction) return;
     return {block: true, blockReason: instruction};
   }, {priority: 110});
   api.on('before_agent_finalize', (event, ctx) => {
@@ -190,6 +210,13 @@ export function registerCompletionCheck(api, {now = Date.now, log = () => {}} = 
         retry: {instruction: HOLLOW_PROMISE_REVIEW, idempotencyKey: 'alfred-hollow-promise-v1', maxAttempts: 1}};
     }
     if (silent) return;
+    // No hook can delete final text, so the drop is a pass that must end in NO_REPLY (in groups bare text is never posted).
+    if (state && !state.spawned && !state.backgrounded && !state.statusDropped && statusOnly(last)) {
+      state.statusDropped = true;
+      log({event: 'status_only_dropped', runId: ctx.runId ?? event.runId, phase: 'finalize'});
+      return {action: 'revise', reason: 'Status-only reply while a job runs.',
+        retry: {instruction: STATUS_ONLY_DROP, idempotencyKey: 'alfred-status-only-v1', maxAttempts: 1}};
+    }
     if (state && !state.changed && !state.claimChecked && CLAIM_RE.test(String(event.lastAssistantMessage))) {
       state.claimChecked = true;
       log({event: 'claimed_change_review', runId: ctx.runId ?? event.runId});
