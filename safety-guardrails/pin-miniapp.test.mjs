@@ -7,6 +7,8 @@ import { join } from 'node:path';
 import { Readable } from 'node:stream';
 import { createOwnerAuth, createPinStore, registerOwnerCode } from './owner-code.mjs';
 import { createPinMiniAppHandler, validateTelegramInitData } from './pin-miniapp.mjs';
+// #498A: tests never read the real guard config (it turns on the in-chat PIN Mini App).
+process.env.SAFETY_GUARD_CONFIG ??= '/nonexistent/safety-guard-config.json';
 
 const TOKEN = '1675873115:test-token', DARREN = '1078092674', FIO = '6623841750';
 const GROUP = '-1003977652388', TOPIC = 628, MESSAGE = '122', PIN = '482913';
@@ -158,4 +160,20 @@ test('mini app accepts the challenge from the direct-link start_param as well as
   assert.match(APP_HTML, /initDataUnsafe\.start_param/);
   assert.match(APP_HTML, /tgWebAppStartParam/);
   assert.match(APP_HTML, /get\('c'\)/);
+});
+
+// #498A: with the PIN Mini App configured, the group button opens the form over the group itself.
+test('configured PIN Mini App puts the group button on a direct in-chat link', async () => {
+  const { writeFileSync } = await import('node:fs');
+  const dir = mkdtempSync(join(tmpdir(), 'pin-cfg-')), prev = process.env.SAFETY_GUARD_CONFIG;
+  writeFileSync(join(dir, 'config.json'), JSON.stringify({ pinMiniAppShortName: 'pin' }));
+  process.env.SAFETY_GUARD_CONFIG = join(dir, 'config.json');
+  const t = fixture();
+  try {
+    t.auth.require({ chatId: GROUP, threadId: TOPIC, owners: [DARREN], purpose: 'read original history' }, cfg).catch(() => {});
+    await waitUntil(() => t.calls.some(x => x.params.chat_id === GROUP));
+    const group = t.calls.find(x => x.params.chat_id === GROUP).params;
+    assert.match(group.reply_markup.inline_keyboard[0][0].url, /^https:\/\/t\.me\/Alfred4bot\/pin\?startapp=pin_[A-Za-z0-9_-]{32}&mode=compact$/);
+    assert.equal(t.calls.some(x => x.params.chat_id === DARREN), false, 'nothing is sent to the DM');
+  } finally { process.env.SAFETY_GUARD_CONFIG = prev; t.done(); rmSync(dir, { recursive: true, force: true }); }
 });

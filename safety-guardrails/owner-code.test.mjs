@@ -7,6 +7,8 @@ import { createPinStore, createOwnerAuth, makePinCommands, requireOwnerCode, eff
 import { makeAccountHistoryFactory } from './account-history-tool.mjs';
 import { makeLinkReadFactory } from './link-read-tool.mjs';
 import { makeSourceHistoryFactory } from './source-history-tool.mjs';
+// #498A: tests never read the real guard config (it turns on the in-chat PIN Mini App).
+process.env.SAFETY_GUARD_CONFIG ??= '/nonexistent/safety-guard-config.json';
 
 // #137A: test reads must never append fake senders to the real registered-search log.
 process.env.SAFETY_REGISTERED_SEARCH_LOG ??= join(mkdtempSync(join(tmpdir(), 'reg-log-')), 'log.jsonl');

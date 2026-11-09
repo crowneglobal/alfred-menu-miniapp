@@ -20,8 +20,9 @@ const PIN_START_PREFIX = 'pin_';
 // #498A (Darren 2026-11-09): the PIN form opens over the chat that needs it, not in the DM. Telegram allows that
 // only through a direct Mini App link (t.me/<bot>/<short name>?startapp=…). The short name comes from config.json
 // `pinMiniAppShortName` and must be a BotFather Mini App whose URL is PIN_APP_URL. Unset = the private /start route.
-const HERE = fileURLToPath(new URL('.', import.meta.url));
-export const pinMiniAppShortName = (file = join(HERE, 'config.json')) => {
+// Read from the editable add-on folder (like PIN_FILE and the guard config), not the live copy, which ships without it.
+const GUARD_CONFIG = join(process.env.HOME || '', '.openclaw', 'extensions', 'safety-guardrails', 'config.json');
+export const pinMiniAppShortName = (file = process.env.SAFETY_GUARD_CONFIG || GUARD_CONFIG) => {
   try { const name = JSON.parse(readFileSync(file, 'utf8')).pinMiniAppShortName; return /^[A-Za-z0-9_]{3,30}$/.test(String(name ?? '')) ? String(name) : null; }
   catch { return null; }
 };
