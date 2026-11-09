@@ -135,9 +135,15 @@ export function bridgeStandaloneCard(verdict, content) {
   return false;
 }
 
-export function registerLoosePostGuard(api, { log, isAutomationSession, resend = spawnResend, reminders, createdAt = jobCreatedAt, findOrigin = findOriginMessage }) {
+export function registerLoosePostGuard(api, { log, isAutomationSession, resend = spawnResend, reminders, createdAt = jobCreatedAt, findOrigin = findOriginMessage, now = Date.now }) {
   // A reminder whose quoted re-send fails posts its own text once, unquoted, rather than being lost.
   const fallback = new Set();
+  // #769A (DRO 2026-11-09, "you're posting this shit twice all the time"): an agent-turn reminder whose model sends
+  // the text itself with the message tool (re-sent below as a quoted reply) and then also returns it as its final
+  // text got posted twice: the quoted copy, then the scheduler's own delivery (Rocstars 11am goal driver, 3940 and
+  // 3941). Once a run's tool send is re-posted, the scheduler's delivery of that job to that chat is dropped.
+  const toolPosted = new Map();
+  const TOOL_POST_TTL_MS = 15 * 60 * 1000;
   api.on("message_received", (event, ctx) => {
     try {
       if ((ctx?.channelId ?? event?.channel) !== "telegram") return;
@@ -156,6 +162,16 @@ export function registerLoosePostGuard(api, { log, isAutomationSession, resend =
         const threadId = present(event?.threadId ?? event?.metadata?.threadId) ? String(event?.threadId ?? event?.metadata?.threadId) : null;
         log({ event: "loose_post_blocked", reason: "cron_narration", chat, threadId, jobId: scheduled.jobId, sessionKey: ctx?.sessionKey ?? null, content });
         return { cancel: true, cancelReason: "cron_narration" };
+      }
+      if (scheduled?.agentText) {
+        const chat = groupChatId(event?.to ?? ctx?.conversationId);
+        const key = `${scheduled.jobId}:${chat}`;
+        const at = toolPosted.get(key);
+        if (at != null && now() - at < TOOL_POST_TTL_MS) {
+          toolPosted.delete(key);
+          log({ event: "reminder_duplicate_dropped", jobId: scheduled.jobId, chat, sessionKey: ctx?.sessionKey ?? null, content });
+          return { cancel: true, cancelReason: "reminder_already_posted" };
+        }
       }
       const reminder = reminderPost(content, scheduled);
       if (reminder) return reminder;
@@ -199,6 +215,8 @@ export function registerLoosePostGuard(api, { log, isAutomationSession, resend =
         log({ event: "reminder_posted_in_place", jobId, chat, threadId, kind: scheduled.kind });
         return aged === content ? null : { content: aged };
       }
+      for (const [k, at] of toolPosted) if (now() - at >= TOOL_POST_TTL_MS) toolPosted.delete(k);
+      toolPosted.set(`${jobId}:${chat}`, now());
       const accountId = ctx?.accountId ?? "default";
       const unquoted = () => { fallback.add(aged); resend({ accountId, chat, threadId, replyTo: null, content: aged }, log); };
       const post = (anchor) => anchor ? resend({ accountId, chat, threadId, replyTo: String(anchor), content: aged, onFail: unquoted }, log) : unquoted();

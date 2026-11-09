@@ -196,3 +196,34 @@ test("446A: an unlisted unquoted post, or a listed card's text in another topic,
     assert.equal(resent.length, 2);
   } finally { delete globalThis[BRIDGE_SENDS]; }
 });
+
+// ---- #769A: a goal-driver run that sends its text itself is not posted again by the scheduler ----
+test("#769A: once a run's own send is re-posted, the scheduler's copy of that job is dropped", () => {
+  let t = 1_000_000;
+  const links = [];
+  const reminders = { job: (id) => (id === JOB ? { chatId: "-1003709395725", originMessageId: "2505" } : null), link: (id, m) => links.push([id, m]) };
+  const { on, sent, logs } = hooks({ reminders, createdAt: () => created, now: () => t });
+  const run = { ...tg, sessionKey: `agent:main:cron:${JOB}:run:a962773e-9152-4dc7-8125-024ac790f3f5` };
+  assert.equal(on.message_sending({ to: "-1003709395725", threadId: "1", content: "**Crypto Ads & Marketing**\n1. Post a live ad" }, run).cancelReason, "reminder_requoted");
+  assert.equal(sent.length, 1);
+  const direct = { kind: "cron-direct-v1", jobId: JOB, agentId: "main", channel: "telegram", to: "-1003709395725", threadId: 1 };
+  const scheduler = { ...tg, sessionKey: "agent:main:telegram:group:-1003709395725:topic:1", cronDelivery: direct };
+  t += 3000;
+  assert.deepEqual(on.message_sending({ to: "-1003709395725", threadId: "1", content: "**Crypto Ads & Marketing**\n1. Post a live ad" }, scheduler), { cancel: true, cancelReason: "reminder_already_posted" });
+  assert.equal(logs.at(-1).event, "reminder_duplicate_dropped");
+  // The next day's run, with no tool send of its own, posts normally.
+  t += 86_400_000;
+  assert.notEqual(on.message_sending({ to: "-1003709395725", threadId: "1", content: "**Cyber Claim**" }, scheduler)?.cancel, true);
+});
+
+test("#769A: a scheduler post with no earlier tool send from its run is untouched, and old tool sends expire", () => {
+  let t = 1_000_000;
+  const reminders = { job: (id) => (id === JOB ? { chatId: "-1003709395725", originMessageId: "2505" } : null), link: () => {} };
+  const { on } = hooks({ reminders, createdAt: () => created, now: () => t });
+  const direct = { kind: "cron-direct-v1", jobId: JOB, agentId: "main", channel: "telegram", to: "-1003709395725", threadId: 1 };
+  const scheduler = { ...tg, sessionKey: "agent:main:telegram:group:-1003709395725:topic:1", cronDelivery: direct };
+  assert.notEqual(on.message_sending({ to: "-1003709395725", threadId: "1", content: "Goal" }, scheduler)?.cancel, true);
+  on.message_sending({ to: "-1003709395725", threadId: "1", content: "Goal" }, { ...tg, sessionKey: `agent:main:cron:${JOB}` });
+  t += 16 * 60 * 1000;
+  assert.notEqual(on.message_sending({ to: "-1003709395725", threadId: "1", content: "Goal" }, scheduler)?.cancel, true);
+});
