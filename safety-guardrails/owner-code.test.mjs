@@ -206,7 +206,7 @@ test('existing-PIN prompt uses the requestor and linked short target; Reject is 
       targetGroupTitle: 'Alfred DM Bot & Live Extended', targetUrl: 'https://t.me/c/1674795562/1142/1281' }, cfg), /OWNER_PIN_REJECTED/);
     const prompt = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === GROUP).params;
     assert.match(prompt.reply_markup.inline_keyboard[0][0].url,DIRECT_PIN_RE);
-    assert.equal(prompt.reply_markup.inline_keyboard[0][0].text,'Submit Pin');
+    assert.equal(prompt.reply_markup.inline_keyboard[0][0].text,'Submit Pin · 12h 0m 0s');
     assert.match(prompt.text,/<a href="tg:\/\/user\?id=1078092674">@dro238<\/a> needs to review message history in/);
     assert.match(prompt.text,/Tap Submit Pin to open the secure form here\./);
     assert.doesNotMatch(prompt.text,/type your .*pin/i);
@@ -268,7 +268,7 @@ test('plain private PIN setup is claimed by code, never echoed or passed to mode
  }finally{t.done();}
 });
 
-test('one canonical message streams a real twelve-hour countdown, expires in place, and Resend is bound and idempotent', async () => {
+test('one canonical message merges its twelve-hour countdown into Submit Pin, drops seconds after one minute, expires in place, and Resend is bound and idempotent', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pin-')), c = clock(), calls = [], timers = [];
   try {
     const pins = createPinStore({ path: join(dir, 'pins.json'), now: c.now });
@@ -284,14 +284,19 @@ test('one canonical message streams a real twelve-hour countdown, expires in pla
     assert.equal(notice.reply_parameters.message_id,122,'launch is bound to the requesting message');
     assert.equal(calls.filter(x=>x.method==='sendMessage'&&x.params.chat_id===GROUP).length,1,'one canonical group message');
     assert.match(notice.reply_markup.inline_keyboard[0][0].url,DIRECT_PIN_RE);
-    assert.equal(notice.reply_markup.inline_keyboard[0][0].text,'Submit Pin');
-    assert.equal(notice.reply_markup.inline_keyboard[1][0].text,'⏱ 12:00:00');
+    assert.equal(notice.reply_markup.inline_keyboard[0][0].text,'Submit Pin · 12h 0m 0s');
+    assert.equal(notice.reply_markup.inline_keyboard[1][0].text,'Reject');
+    assert.doesNotMatch(JSON.stringify(notice.reply_markup),/⏱|🕒|🕐/);
     assert.equal(notice.text,'<a href="tg://user?id=1078092674">@dro238</a> Alfred needs to view message history above.');
     c.add(1000); await timers.shift().fn();
-    assert.equal(calls.at(-1).params.reply_markup.inline_keyboard[1][0].text,'⏱ 11:59:59','11:59:59 reflects the real expiry');
+    assert.equal(calls.at(-1).params.reply_markup.inline_keyboard[0][0].text,'Submit Pin · 11h 59m 59s');
+    c.add(58_000); await timers.shift().fn();
+    assert.equal(calls.at(-1).params.reply_markup.inline_keyboard[0][0].text,'Submit Pin · 11h 59m 1s','seconds remain at elapsed 59');
+    c.add(1000); await timers.shift().fn();
+    assert.equal(calls.at(-1).params.reply_markup.inline_keyboard[0][0].text,'Submit Pin · 11h 59m','seconds disappear at elapsed 60');
+    c.add(1000); await timers.shift().fn();
+    assert.equal(calls.at(-1).params.reply_markup.inline_keyboard[0][0].text,'Submit Pin · 11h 58m','seconds stay absent at elapsed 61');
     c.add(11*60*60_000+58*60_000+59_000); await timers.shift().fn();
-    assert.equal(calls.at(-1).params.reply_markup.inline_keyboard[1][0].text,'⏱ 00:01:00');
-    c.add(60_000); await timers.shift().fn();
     const edit=calls.at(-1).params, button=edit.reply_markup.inline_keyboard[0][0];
     assert.equal(edit.message_id,1); assert.match(edit.text,/PIN entry expired/);
     assert.equal(button.text,'Resend'); assert.match(button.callback_data,/^sgpin:r:[0-9a-f]{8}$/);

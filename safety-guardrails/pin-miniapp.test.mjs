@@ -57,7 +57,7 @@ test('group uses a bound private deep link in the source chat, never the banking
     assert.match(id, /^[A-Za-z0-9_-]{32}$/); assert.equal(group.message_thread_id, TOPIC);
     assert.deepEqual(group.reply_parameters, { message_id: Number(MESSAGE) });
     assert.match(group.reply_markup.inline_keyboard[0][0].url, /^https:\/\/t\.me\/Alfred4bot\?start=pin_[A-Za-z0-9_-]{32}$/);
-    assert.equal(group.reply_markup.inline_keyboard[0][0].text, 'Submit Pin');
+    assert.equal(group.reply_markup.inline_keyboard[0][0].text, 'Submit Pin · 12h 0m 0s');
     assert.equal(group.text, '<a href="tg://user?id=1078092674">@dro238</a> Alfred needs to view message history above.');
     assert.equal('web_app' in group.reply_markup.inline_keyboard[0][0], false);
     assert.doesNotMatch(group.reply_markup.inline_keyboard[0][0].url, /\/app\?startapp=/, 'the banking Main Mini App route is not used');

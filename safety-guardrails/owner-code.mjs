@@ -153,10 +153,11 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
   // Requests stay resumable only until their real 12-hour PIN-entry expiry.
   const resumable = state.resumable ?? (state.resumable = new Map()); // ownerId -> [{ chatId, threadId, text, expires }]
 
-  const remainingLabel = expires => {
+  const remainingLabel = (expires, startedAt) => {
     const seconds = Math.max(0, Math.ceil((expires - now()) / 1000));
     const hours = Math.floor(seconds / 3600), minutes = Math.floor((seconds % 3600) / 60);
-    return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(seconds % 60).padStart(2, '0')}`;
+    const elapsed = Math.max(0, now() - startedAt);
+    return elapsed < 60_000 ? `${hours}h ${minutes}m ${seconds % 60}s` : `${hours}h ${minutes}m`;
   };
   const statusText = (request, status) => {
     if (status === 'granted') return `${request.promptText}\n\n✅ PIN accepted. Request running.`;
@@ -168,9 +169,8 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
   };
   const retryMarkup = request => ({ inline_keyboard: [[{ text: 'Resend', callback_data: `${RETRY_NAMESPACE}:r:${request.retryId}` }]] });
   const waitingMarkup = request => ({ inline_keyboard: request.buttons.flatMap(button => [
-    [{ ...button, text: 'Submit Pin' }],
-    [{ text: `⏱ ${remainingLabel(request.expires)}`, callback_data: `${RETRY_NAMESPACE}:t:${request.id}` },
-      { text: 'Reject', callback_data: `${RETRY_NAMESPACE}:x:${button.rejectId}` }],
+    [{ ...button, text: `Submit Pin · ${remainingLabel(request.expires, request.startedAt)}` }],
+    [{ text: 'Reject', callback_data: `${RETRY_NAMESPACE}:x:${button.rejectId}` }],
   ]) });
   const editCanonical = async (request, status = request?.status) => {
     if (!request?.noticeId || !request?.token) return false;
@@ -185,8 +185,9 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
   const armCountdown = requestId => {
     const request = requestStates.get(requestId);
     if (!request || request.status !== 'pending' || !request.noticeId) return;
-    const delay = Math.min(request.countdownStarted ? COUNTDOWN_STEP_MS : 1000, Math.max(1, request.expires - now()));
-    request.countdownStarted=true;
+    const elapsed = Math.max(0, now() - request.startedAt);
+    const cadence = elapsed < 60_000 ? Math.min(1000, 60_000 - elapsed) : COUNTDOWN_STEP_MS;
+    const delay = Math.min(cadence, Math.max(1, request.expires - now()));
     schedule(async () => {
       const current = requestStates.get(requestId);
       if (!current || current.status !== 'pending') return;
@@ -267,7 +268,8 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
     let needsSetup=false, prompted=false, noticeId=null, canonicalPrompt=null;
     const launchButtons=[];
     const requestId=randomBytes(8).toString('hex');
-    requestStates.set(requestId,{id:requestId,status:'pending',expires:now()+PENDING_TTL_MS});
+    const startedAt=now();
+    requestStates.set(requestId,{id:requestId,status:'pending',startedAt,expires:startedAt+PENDING_TTL_MS});
     for (const ownerId of owners) {
       const list=(pending.get(ownerId)??[]).filter(p=>p.expires>now());
       const fresh=!(pending.get(ownerId)??[]).some(p=>p.expires>now()&&p.chatId===String(chatId)&&p.purpose===purpose);
