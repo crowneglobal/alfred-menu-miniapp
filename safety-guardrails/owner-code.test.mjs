@@ -605,3 +605,19 @@ test('#445A: if the request cannot be restarted, Alfred says so instead of claim
     assert.equal(calls.some(x => x.method === 'sendMessage' && /couldn’t restart your earlier request/.test(x.params.text)), true);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// #498A: with a PIN Mini App short name configured, the group button opens the form over the same chat.
+test('PIN launch link stays in the source chat when a PIN Mini App is configured', async () => {
+  const { pinLaunchUrl, pinMiniAppShortName } = await import('./owner-code.mjs');
+  const id = 'a'.repeat(32);
+  assert.equal(pinLaunchUrl(id, 'pin'), `https://t.me/Alfred4bot/pin?startapp=pin_${id}&mode=compact`);
+  assert.match(pinLaunchUrl(id, null), DIRECT_PIN_RE);
+  const dir = mkdtempSync(join(tmpdir(), 'pin-app-'));
+  const { writeFileSync } = await import('node:fs');
+  writeFileSync(join(dir, 'c.json'), JSON.stringify({ pinMiniAppShortName: 'pin' }));
+  writeFileSync(join(dir, 'bad.json'), JSON.stringify({ pinMiniAppShortName: 'x/../evil' }));
+  assert.equal(pinMiniAppShortName(join(dir, 'c.json')), 'pin');
+  assert.equal(pinMiniAppShortName(join(dir, 'bad.json')), null);
+  assert.equal(pinMiniAppShortName(join(dir, 'missing.json')), null);
+  rmSync(dir, { recursive: true, force: true });
+});

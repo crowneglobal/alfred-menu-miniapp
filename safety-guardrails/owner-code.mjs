@@ -17,6 +17,17 @@ const PENDING_TTL_MS = 12 * 60 * 60_000, GRANT_TTL_MS = 60 * 60_000, PROMPT_GAP_
 const COUNTDOWN_STEP_MS = 60_000;
 const PIN_APP_URL = 'https://alfred.ai/api/pin/app';
 const PIN_START_PREFIX = 'pin_';
+// #498A (Darren 2026-11-09): the PIN form opens over the chat that needs it, not in the DM. Telegram allows that
+// only through a direct Mini App link (t.me/<bot>/<short name>?startapp=…). The short name comes from config.json
+// `pinMiniAppShortName` and must be a BotFather Mini App whose URL is PIN_APP_URL. Unset = the private /start route.
+const HERE = fileURLToPath(new URL('.', import.meta.url));
+export const pinMiniAppShortName = (file = join(HERE, 'config.json')) => {
+  try { const name = JSON.parse(readFileSync(file, 'utf8')).pinMiniAppShortName; return /^[A-Za-z0-9_]{3,30}$/.test(String(name ?? '')) ? String(name) : null; }
+  catch { return null; }
+};
+export const pinLaunchUrl = (challenge, shortName = pinMiniAppShortName()) => shortName
+  ? `https://t.me/Alfred4bot/${shortName}?startapp=${PIN_START_PREFIX}${challenge}&mode=compact`
+  : `https://t.me/Alfred4bot?start=${PIN_START_PREFIX}${challenge}`;
 // A retry button re-submits the exact original owner request through OpenClaw's own button hook (submitText).
 const RETRY_TTL_MS = 30 * 60_000, LAST_TEXT_TTL_MS = 2 * 60 * 60_000;
 export const RETRY_NAMESPACE = 'sgpin';
@@ -289,14 +300,14 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
       const prior=expecting.get(ownerId), requestIds=new Set(prior?.expires>now()?prior.requestIds:[]);requestIds.add(requestId);
       expecting.set(ownerId,{setup:setup||(prior?.setup===true&&prior.expires>now()),expires:now()+PENDING_TTL_MS,requestIds});
       if(prompt && !setup && String(chatId).startsWith('-')){
-        // Telegram only permits web_app buttons in a private chat with the bot. The group URL
-        // opens a bound /start deep link; that private turn receives the secure web_app button.
+        // A web_app inline button is private-chat only, so the group button is a URL: the direct Mini App link
+        // (opens the form over this chat) when configured, else a bound /start deep link into the private chat.
         const source=lastText.get(topicKey(chatId,threadId));
         const rejectId=randomBytes(8).toString('hex'), groupRejectId=randomBytes(8).toString('hex');
         rejectButtons.set(rejectId,{ownerId:String(ownerId),recipientChatId:String(ownerId),requestId,expires:now()+PENDING_TTL_MS});
         rejectButtons.set(groupRejectId,{ownerId:String(ownerId),recipientChatId:String(chatId),requestId,expires:now()+PENDING_TTL_MS});
         const challenge=createChallenge({ownerId,requestId,chatId,threadId,messageId:source?.messageId,rejectId});
-        launchButtons.push({text:`Enter ${OWNER_NAMES.get(String(ownerId)) ?? 'owner'} PIN securely`,url:`https://t.me/Alfred4bot?start=${PIN_START_PREFIX}${challenge}`,rejectId:groupRejectId});
+        launchButtons.push({text:`Enter ${OWNER_NAMES.get(String(ownerId)) ?? 'owner'} PIN securely`,url:pinLaunchUrl(challenge),rejectId:groupRejectId});
         canonicalPrompt ??= prompt.text;
         prompted=true;lastPrompt.set(ownerId,now());
       }else if(prompt){

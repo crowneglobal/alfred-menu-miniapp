@@ -146,7 +146,16 @@ test('mini app is masked, no-store, and never embeds a PIN', async () => {
   const handler=createPinMiniAppHandler({auth:{}}),response=await invoke(handler,{path:'/api/pin/app',method:'GET'});
   assert.equal(response.status,200); assert.equal(response.headers['cache-control'],'private, no-store, max-age=0');
   assert.match(response.body,/type="password"/); assert.match(response.body,/inputmode="numeric"/);
-  assert.match(response.body,/URLSearchParams\(location\.search\)\.get\('c'\)/); assert.doesNotMatch(response.body,/tgWebAppStartParam/);
+  // #498A: ?c= (private web_app button) or a pin_-prefixed start_param (direct link over the group chat).
+  assert.match(response.body,/q\.get\('c'\)/); assert.match(response.body,/\^pin_\[A-Za-z0-9_-\]\{32\}\$/);
   assert.match(response.body,/Returning to the original chat/);
   assert.match(response.body,/never posted as a chat message/); assert.doesNotMatch(response.body,new RegExp(PIN));
+});
+
+// #498A: opened by a direct Mini App link inside the group, the form reads its challenge from start_param.
+test('mini app accepts the challenge from the direct-link start_param as well as ?c=', async () => {
+  const { APP_HTML } = await import('./pin-miniapp.mjs');
+  assert.match(APP_HTML, /initDataUnsafe\.start_param/);
+  assert.match(APP_HTML, /tgWebAppStartParam/);
+  assert.match(APP_HTML, /get\('c'\)/);
 });
