@@ -151,6 +151,11 @@ test('no PIN set yet, anonymous admins, and groups without an owner admin', asyn
   const t = setup();
   try {
     await assert.rejects(t.auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'p' }, cfg), /OWNER_PIN_NOT_SET/);
+    const setupMessages=t.calls.filter(x=>x.method==='sendMessage');
+    assert.equal(setupMessages.length,2,'setup sends one private instruction and one canonical group notice');
+    const groupNotice=setupMessages.find(x=>String(x.params.chat_id)===GROUP);
+    assert.match(groupNotice.params.text,/set a PIN privately/);
+    assert.equal('reply_markup' in groupNotice.params,false,'Telegram never receives an empty inline keyboard');
     t.pins.set(DARREN, '482913');
     const bound = { chatId: GROUP, senderId: ANONYMOUS_ADMIN_ID };
     await assert.rejects(effectiveRequester(bound, cfg, t.auth, { fetchImpl: fakeBot([]) }), /OWNER_PIN_REQUIRED/);
@@ -158,6 +163,28 @@ test('no PIN set yet, anonymous admins, and groups without an owner admin', asyn
     assert.equal(await effectiveRequester(bound, cfg, t.auth, { fetchImpl: fakeBot([]) }), DARREN);
     await assert.rejects(requireOwnerCode({ requester: ANONYMOUS_ADMIN_ID, chatId: '-100999', purpose: 'p' }, cfg, t.auth, { fetchImpl: fakeBot([], ['555']), roleOf: async () => 'member' }), /OWNER_PIN_UNAVAILABLE/);
   } finally { t.done(); }
+});
+
+test('a rejected canonical setup notice is repaired by the next exact request without weakening the PIN gate', async () => {
+  const dir=mkdtempSync(join(tmpdir(),'pin-')),c=clock(),calls=[];
+  try {
+    const pins=createPinStore({path:join(dir,'pins.json'),now:c.now});
+    let rejectGroup=true;
+    const fetchImpl=async(url,init)=>{
+      const method=url.split('?')[0].split('/').pop(),params=init?.body?JSON.parse(init.body):{};calls.push({method,params});
+      if(method==='sendMessage'&&String(params.chat_id)===GROUP&&rejectGroup){rejectGroup=false;return{json:async()=>({ok:false})};}
+      const result=method==='getChat'?{type:'supergroup',title:'History Requests'}:{message_id:91};
+      return{json:async()=>({ok:true,result})};
+    };
+    const auth=createOwnerAuth({pins,fetchImpl,now:c.now,waitMs:0});noteSource(auth);
+    await assert.rejects(auth.require({chatId:GROUP,owners:[DARREN],purpose:'repair-me'},cfg),/OWNER_PIN_NOT_SET/);
+    await assert.rejects(auth.require({chatId:GROUP,owners:[DARREN],purpose:'repair-me'},cfg),/OWNER_PIN_NOT_SET/);
+    const groupAttempts=calls.filter(x=>x.method==='sendMessage'&&String(x.params.chat_id)===GROUP);
+    assert.equal(groupAttempts.length,2,'the missing canonical notice is retried once for the exact request');
+    assert.match(groupAttempts[1].params.text,/set a PIN privately/);
+    assert.equal('reply_markup' in groupAttempts[1].params,false);
+    assert.equal(auth.grantFor(GROUP,[DARREN]),null,'repair does not grant history access');
+  } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 
 test('links: owners need the PIN, registered users read as themselves without one', async () => {

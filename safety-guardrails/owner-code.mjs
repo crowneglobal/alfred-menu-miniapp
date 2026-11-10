@@ -172,9 +172,10 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
     [{ ...button, text: `Submit Pin · ${remainingLabel(request.expires, request.startedAt)}` }],
     [{ text: 'Reject', callback_data: `${RETRY_NAMESPACE}:x:${button.rejectId}` }],
   ]) });
+  const waitingReplyMarkup = request => request.buttons.length ? { reply_markup: waitingMarkup(request) } : {};
   const editCanonical = async (request, status = request?.status) => {
     if (!request?.noticeId || !request?.token) return false;
-    const reply_markup = status === 'pending' ? waitingMarkup(request)
+    const reply_markup = status === 'pending' && request.buttons.length ? waitingMarkup(request)
       : ['expired', 'failed'].includes(status) && request.retryId ? retryMarkup(request) : undefined;
     const result = await botCall(fetchImpl, request.token, 'editMessageText', {
       chat_id: request.chatId, message_id: request.noticeId, text: statusText(request, status),
@@ -271,9 +272,19 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
     const startedAt=now();
     requestStates.set(requestId,{id:requestId,status:'pending',startedAt,expires:startedAt+PENDING_TTL_MS});
     for (const ownerId of owners) {
-      const list=(pending.get(ownerId)??[]).filter(p=>p.expires>now());
-      const fresh=!(pending.get(ownerId)??[]).some(p=>p.expires>now()&&p.chatId===String(chatId)&&p.purpose===purpose);
-      const recent=(lastPrompt.get(ownerId)??0)>now()-PROMPT_GAP_MS;
+      let list=(pending.get(ownerId)??[]).filter(p=>p.expires>now());
+      // Telegram rejects an empty inline keyboard. Older setup requests could therefore remain pending without a
+      // canonical group notice. Recover only that exact missing-notice state, then recreate the gated request.
+      const undelivered=list.filter(p=>p.chatId===String(chatId)&&p.purpose===purpose&&requestStates.get(p.id)?.status==='pending'&&!requestStates.get(p.id)?.noticeId);
+      if(undelivered.length){
+        const ids=new Set(undelivered.map(p=>p.id));
+        list=list.filter(p=>!ids.has(p.id));
+        for(const id of ids){const stale=requestStates.get(id);if(stale)stale.status='failed';}
+        const expected=expecting.get(ownerId);
+        if(expected?.requestIds){for(const id of ids)expected.requestIds.delete(id);if(!expected.requestIds.size)expecting.delete(ownerId);}
+      }
+      const fresh=!list.some(p=>p.chatId===String(chatId)&&p.purpose===purpose);
+      const recent=!undelivered.length&&(lastPrompt.get(ownerId)??0)>now()-PROMPT_GAP_MS;
       let prompt=null;
       const setup=!pins.has(ownerId);needsSetup ||= setup;
       if(fresh&&!recent&&token){
@@ -298,6 +309,7 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
           }
         }
         if(!prompt)throw Error('OWNER_PIN_PROVENANCE_UNAVAILABLE: the original request, source location or direct Telegram link could not be verified, so no PIN prompt was sent and nothing was read.');
+        if(setup&&String(chatId).startsWith('-'))canonicalPrompt ??= `${ownerMention(ownerId)} needs to set a PIN privately before Alfred can view message history above.`;
       }
       list.push({id:requestId,chatId:String(chatId),threadId,purpose,expires:now()+PENDING_TTL_MS});pending.set(ownerId,list);
       const prior=expecting.get(ownerId), requestIds=new Set(prior?.expires>now()?prior.requestIds:[]);requestIds.add(requestId);
@@ -332,7 +344,7 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
       if(noticeId)await editCanonical(request,'pending');
       else noticeId=(await botCall(fetchImpl,token,'sendMessage',{chat_id:String(chatId),...threadParam(threadId),disable_web_page_preview:true,
         ...(source?.messageId?{reply_parameters:{message_id:Number(source.messageId)}}:{}),text:statusText(request,'pending'),parse_mode:'HTML',
-        reply_markup:waitingMarkup(request)}).catch(()=>null))?.message_id??null;
+        ...waitingReplyMarkup(request)}).catch(()=>null))?.message_id??null;
       request.noticeId=noticeId;
       armCountdown(requestId);
     }
