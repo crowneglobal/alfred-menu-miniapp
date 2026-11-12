@@ -81,7 +81,7 @@ test('search everything launches the private PIN mini app from the group, then r
   } finally { t.done(); }
 });
 
-test('current-group all-author producer sends only the short linked-owner prompt', async () => {
+test('a named owner reads all authors of the current group without any PIN prompt (DRO 2026-11-12)', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'pin-')), c = clock(), calls = [];
   try {
     const pins = createPinStore({ path: join(dir, 'pins.json'), now: c.now });
@@ -89,14 +89,12 @@ test('current-group all-author producer sends only the short linked-owner prompt
     const auth = createOwnerAuth({ pins, fetchImpl: fakeBot(calls), now: c.now, waitMs: 0 });
     noteSource(auth, { senderName: 'DRO', text: 'Alfred find my arrows emojis i posted a while back for asim here',
       messageId: '85', chatName: 'Alfred DM Bot & Live History Requests' });
-    const nativeLoader = async () => ({ inspectAccount: () => ({ enabled: true, configured: true, accountId: 'default', token: '1675873115:fake', config: {} }) });
-    const tool = makeSourceHistoryFactory({ nativeLoader, codes: auth, createReader: async () => { throw Error('reader must not run before PIN'); } }).create(ctxFor(DARREN));
-    await assert.rejects(tool.execute('85', { action: 'search', query: 'arrows emojis' }), /OWNER_PIN_REQUIRED/);
-    const prompt = calls.find(x => x.method === 'sendMessage' && x.params.chat_id === GROUP).params;
-    assert.equal(prompt.reply_parameters.message_id, 85);
-    assert.match(prompt.reply_markup.inline_keyboard[0][0].url, DIRECT_PIN_RE);
-    assert.equal(prompt.text, '<a href="tg://user?id=1078092674">@dro238</a> Alfred needs to view message history above.');
-    assert.doesNotMatch(prompt.text, /Alfred DM Bot|Request:|Source:|reading all authors in this|needs to read history in/);
+    const nativeLoader = async () => ({ inspectAccount: () => ({ enabled: true, configured: true, accountId: 'default', token: '1675873115:fake', config: {} }),
+      requesterAllowed: async () => true });
+    const tool = makeSourceHistoryFactory({ nativeLoader, codes: auth, createReader: async () => { throw Error('READER_REACHED'); } }).create(ctxFor(DARREN));
+    let failure = ''; try { await tool.execute('85', { action: 'search', query: 'arrows emojis' }); } catch (error) { failure = String(error.message ?? error); }
+    assert.doesNotMatch(failure, /OWNER_PIN/);
+    assert.equal(calls.filter(x => x.method === 'sendMessage').length, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -187,7 +185,7 @@ test('a rejected canonical setup notice is repaired by the next exact request wi
   } finally { rmSync(dir,{recursive:true,force:true}); }
 });
 
-test('links: owners need the PIN, registered users read as themselves without one', async () => {
+test('links: an owner link with no readable date needs the PIN, registered users read as themselves without one', async () => {
   const t = setup(), runs = [];
   try {
     t.pins.set(DARREN, '482913');
@@ -200,7 +198,9 @@ test('links: owners need the PIN, registered users read as themselves without on
     assert.doesNotMatch(JSON.stringify(linkPrompt),/482913/);
     const user = makeLinkReadFactory({ fetchImpl: member, codes: t.auth, run }).create(ctxFor('42'));
     await user.execute('1', { url: 'https://t.me/c/1754361256/5' });
-    assert.equal(runs.length, 1); assert.equal(runs[0].scope.senderId, '42');
+    // DRO 2026-11-12: the owner's linked message is fetched first so its date can be checked (two-week rule); with no
+    // readable date nothing is released and the PIN is asked, as asserted above.
+    assert.equal(runs.length, 2); assert.equal(runs[0].scope.senderId, DARREN); assert.equal(runs[1].scope.senderId, '42');
   } finally { t.done(); }
 });
 

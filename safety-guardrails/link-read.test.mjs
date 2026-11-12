@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parseLink, makeLinkReadFactory } from './link-read-tool.mjs';
+import { parseLink, makeLinkReadFactory, recentEnough } from './link-read-tool.mjs';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -67,4 +67,23 @@ test('an unregistered user gets the worker refusal, and owners are not logged', 
 test('requesters without a numeric Telegram id get no tool', () => {
   assert.equal(makeLinkReadFactory({ run: async () => ({}) }).create(ctx('abc')), null);
   assert.equal(makeLinkReadFactory({ run: async () => ({}) }).create(ctx('')), null);
+});
+
+test('two-week rule: only a readable date within 14 days counts as recent (DRO 2026-11-12)', () => {
+  const now = Date.UTC(2026, 10, 12, 16, 0, 0), day = 86400000;
+  assert.equal(recentEnough(new Date(now - 13 * day).toISOString(), now), true);
+  assert.equal(recentEnough(Math.floor((now - 2 * day) / 1000), now), true);
+  assert.equal(recentEnough(now - 15 * day, now), false);
+  assert.equal(recentEnough(new Date(now - 15 * day).toISOString(), now), false);
+  for (const bad of ['t', '', null, undefined, 0, now + 2 * day]) assert.equal(recentEnough(bad, now), false);
+});
+
+test('a named owner opens a recent link in another group with no PIN; an old one still asks (DRO 2026-11-12)', async () => {
+  const asked = [], codes = { require: async ({ owners, purpose }) => { asked.push(purpose); return owners[0]; } };
+  const read = stamp => makeLinkReadFactory({ fetchImpl: member, codes, run: async () => ({ messages: [{ ...msg, timestamp: stamp }] }) }).create(ctx())
+    .execute('1', { url: 'https://t.me/c/1754361256/5964' });
+  const recent = await read(new Date(Date.now() - 3 * 86400000).toISOString());
+  assert.equal(recent.details.body, 'hello'); assert.equal(asked.length, 0);
+  const old = await read(new Date(Date.now() - 30 * 86400000).toISOString());
+  assert.equal(old.details.body, 'hello'); assert.equal(asked.length, 1);
 });

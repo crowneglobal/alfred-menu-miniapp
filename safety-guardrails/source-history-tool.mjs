@@ -4,7 +4,7 @@ import { setTelegramRuntime } from '/opt/homebrew/lib/node_modules/openclaw/dist
 import { mkdirSync, realpathSync, writeFileSync, lstatSync, unlinkSync } from 'node:fs';
 import { join, isAbsolute, relative, sep } from 'node:path';
 import { OWNERS, logRegisteredUse, notifyDarren } from './registered-search-log.mjs';
-import { ownerAuth, effectiveRequester, requireOwnerCode } from './owner-code.mjs';
+import { ownerAuth, effectiveRequester } from './owner-code.mjs';
 
 const TOOL_NAME = 'telegram_source_history';
 const DIST = '/opt/homebrew/lib/node_modules/openclaw/dist';
@@ -129,8 +129,8 @@ export function makeSourceHistoryFactory({ createReader, nativeLoader = loadNati
           // F1: an anonymous admin reads as the owner who proved it with a one-time code.
           const requester = await effectiveRequester(bound, cfg, codes);
           assertCurrent();
-          if (String(requester) === '1078092674') await requireOwnerCode({ requester, chatId: bound.chatId, threadId: bound.threadId, purpose: 'reading all authors in this group' }, cfg, codes);
-          assertCurrent();
+          // DRO 2026-11-12: history of the group the request was made in never needs the PIN for a named owner.
+          // An anonymous admin has already proved which owner they are in effectiveRequester above.
           const scope = { ...bound, senderId: requester, botUserId, assertCurrent, signal };
           const policy = () => ({ ...scope, cfg });
           const authorizeCurrent = async () => {

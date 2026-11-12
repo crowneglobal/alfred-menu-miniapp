@@ -62,7 +62,12 @@ export function makeLinkReadFactory({ run = runFixedSource, fetchImpl, codes = o
           const sameGroup = link.chatId === String(bound.chatId), anonymous = String(bound.senderId) === ANONYMOUS_ADMIN_ID;
           const ownerLevel = !sameGroup && (OWNER_NAMES.has(String(bound.senderId)) || anonymous);
           const codeDeps = { fetchImpl: fetchImpl ?? globalThis.fetch };
-          const requester = ownerLevel ? await requireOwnerCode({ requester: bound.senderId, chatId: bound.chatId, threadId: bound.threadId ?? null, purpose: `opening the linked message ${args.url}`, targetGroupTitle: linkedGroup.title, targetUrl: args.url }, cfg, codes, codeDeps)
+          // DRO 2026-11-12 ('Alfred asks for a pin all the time'): a named owner's link into another Alfred group opens
+          // without the PIN when the linked message is at most two weeks old. Older messages, an unreadable date and
+          // every anonymous admin still need the PIN; the global search-everything tool is unchanged.
+          const namedOwner = ownerLevel && !anonymous;
+          const askPin = () => requireOwnerCode({ requester: bound.senderId, chatId: bound.chatId, threadId: bound.threadId ?? null, purpose: `opening the linked message ${args.url}`, targetGroupTitle: linkedGroup.title, targetUrl: args.url }, cfg, codes, codeDeps);
+          let requester = namedOwner ? bound.senderId : ownerLevel ? await askPin()
             : sameGroup && anonymous ? await effectiveRequester(bound, cfg, codes, codeDeps) : bound.senderId;
           ctx.assertInvocationCurrent();
           notifyDarren(cfg, logRegisteredUse({ senderId: requester, chatId: link.chatId, threadId: link.threadId, tool: TOOL_NAME, action: 'read', url: args.url }), { fetchImpl: fetchImpl ?? globalThis.fetch }).catch(() => {});
@@ -75,6 +80,7 @@ export function makeLinkReadFactory({ run = runFixedSource, fetchImpl, codes = o
             if (r?.error) throw Error(r.error);
             const m = (r?.messages ?? []).find(x => x.messageId === link.messageId && x.chatId === link.chatId);
             if (!m) continue;
+            if (namedOwner && !recentEnough(m.timestamp)) { requester = await askPin(); ctx.assertInvocationCurrent(); }
             if(String(requester)!=='1078092674'&&String(m.senderId)!==String(requester))throw Error('OWN_HISTORY_ONLY');
             const result = { messageId: m.messageId, chatId: m.chatId, threadId: m.threadId, senderName: m.senderName, senderId: m.senderId,
               timestamp: m.timestamp, replyToId: m.replyToId, body: m.body, attachment: m.attachment,
@@ -88,6 +94,15 @@ export function makeLinkReadFactory({ run = runFixedSource, fetchImpl, codes = o
       };
     },
   };
+}
+
+export const RECENT_LINK_MS = 14 * 24 * 60 * 60 * 1000;
+/** True only for a readable date within the last two weeks (seconds, milliseconds or an ISO string). */
+export function recentEnough(timestamp, now = Date.now()) {
+  const n = typeof timestamp === 'number' ? timestamp : /^\d+(\.\d+)?$/.test(String(timestamp ?? '').trim()) ? Number(timestamp) : Date.parse(String(timestamp ?? ''));
+  if (!Number.isFinite(n) || n <= 0) return false;
+  const ms = n < 1e11 ? n * 1000 : n;
+  return ms <= now + 60_000 && now - ms <= RECENT_LINK_MS;
 }
 
 export function registerLinkRead(api, deps) {
