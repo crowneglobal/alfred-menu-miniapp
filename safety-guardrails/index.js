@@ -1,3 +1,4 @@
+import { registerPrivateMenus } from './private-menu.mjs';
 import {registerUserAccessPolicy} from './user-access-policy.mjs';
 import {registerCrossGroupReplyPolicy} from './cross-group-reply-policy.mjs';
 import { registerSubjectReplyPolicy } from "./subject-reply-policy.mjs";
@@ -289,6 +290,7 @@ export function register(api) {
   registerAccountHistory(api);
   registerGroupInventory(api);
   registerOwnerCode(api);
+  registerPrivateMenus(api);
   registerPinMiniApp(api, { auth: ownerAuth });
   registerLinkRead(api);
   registerCapabilityCheck(api, { log: logGuard });
