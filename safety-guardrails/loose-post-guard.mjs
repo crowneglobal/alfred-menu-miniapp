@@ -102,6 +102,34 @@ export function cronNarration(content) {
   return CRON_NARRATION.some((re) => re.test(text));
 }
 
+// Only these two scheduled reports use the report envelope.
+const USAGE_REPORT_JOB = "67c693d1-9298-4203-8f76-1c5d7e392375";
+const CLIENT_REPORT_JOB = "25136fc6-4f13-4211-b071-d7f801003179";
+const USAGE_UNAVAILABLE = "Nightly usage report\nFio ChatGPT: Unavailable (Fio account not verified).\nOffice API today: Unavailable (Office API organization not verified).";
+function extractScheduledReport(jobId, content) {
+  if (jobId !== USAGE_REPORT_JOB && jobId !== CLIENT_REPORT_JOB) return undefined;
+  const lines = content.trim().split(/\r?\n/);
+  const start = lines.indexOf("BEGIN ALFRED REPORT");
+  const end = lines.indexOf("END ALFRED REPORT");
+  const wrapped = start !== -1 || end !== -1;
+  if (wrapped && (start < 0 || end !== lines.length - 1 || end <= start ||
+      lines.lastIndexOf("BEGIN ALFRED REPORT") !== start)) return null;
+  const report = (wrapped ? lines.slice(start + 1, end) : lines).join("\n");
+  if (!report || report.length > 600 || cronNarration(report)) return null;
+  if (jobId === USAGE_REPORT_JOB) {
+    // Account data is currently unverified. Accept only the exact status
+    // report until the collector provides authenticated, account-bound data.
+    return report === USAGE_UNAVAILABLE ? report : null;
+  }
+  const [title, ...items] = report.split("\n");
+  const isNumberedItem = (line, index) => {
+    const prefix = `${index + 1}. `;
+    const item = line.slice(prefix.length).trim();
+    return line.startsWith(prefix) && item && !cronNarration(item);
+  };
+  return /^\*\*[^*\n]+\*\*$/.test(title) && items.length > 0 && items.every(isNumberedItem) ? report : null;
+}
+
 export function looseGroupPostVerdict(event, ctx, { isAutomationSession = () => false } = {}) {
   const channel = ctx?.channelId ?? event?.metadata?.channel;
   if (channel !== "telegram") return null;
@@ -154,9 +182,18 @@ export function registerLoosePostGuard(api, { log, isAutomationSession, resend =
   });
   api.on("message_sending", (event, ctx) => {
     try {
-      const content = String(event?.content ?? "");
+      const originalContent = String(event?.content ?? "");
+      let content = originalContent;
       if (fallback.delete(content)) return;
       const scheduled = scheduledDelivery(event, ctx);
+      if (scheduled?.agentText) {
+        const report = extractScheduledReport(scheduled.jobId, content);
+        if (report === null) {
+          log({ event: "scheduled_report_rejected", jobId: scheduled.jobId });
+          return { cancel: true, cancelReason: "scheduled_report_invalid" };
+        }
+        if (report !== undefined) content = report;
+      }
       if (scheduled?.agentText && cronNarration(content)) {
         const chat = groupChatId(event?.to ?? ctx?.conversationId);
         const threadId = present(event?.threadId ?? event?.metadata?.threadId) ? String(event?.threadId ?? event?.metadata?.threadId) : null;
@@ -175,7 +212,7 @@ export function registerLoosePostGuard(api, { log, isAutomationSession, resend =
       }
       const reminder = reminderPost(content, scheduled);
       if (reminder) return reminder;
-      if (scheduled) return; // a verified scheduled post lands as the scheduler sends it
+      if (scheduled) return content === originalContent ? undefined : { content };
       const verdict = looseGroupPostVerdict(event, ctx, { isAutomationSession: (k) => isAutomationSession()(k) });
       if (!verdict) return;
       if (bridgeStandaloneCard(verdict, content)) { log({ event: "bridge_standalone_card_allowed", ...verdict }); return; }

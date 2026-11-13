@@ -160,6 +160,36 @@ test("#412A: narration screen is precise", () => {
   for (const t of ["Reminder: call Sami about the invoice", "🛎️ Monthly 10-min/day check-in, @dro238", "Good morning! Click on your physical activities once Complete.", "Insurance renews Friday. Pay it before noon.", "**Cashflow Review**\n1. 30 days: Initiate Mini rental or sale", ""]) assert.ok(!cronNarration(t), t);
 });
 
+test("scoped scheduled report strips progress and rejects unverified account data", () => {
+  const { on, sent } = hooks();
+  const target = { to: "-1003547617051", threadId: 3311 };
+  const proof = { kind: "cron-direct-v1", jobId: "67c693d1-9298-4203-8f76-1c5d7e392375",
+    agentId: "main", channel: "telegram", ...target };
+  const ctx = { ...tg, cronDelivery: proof };
+  const report = "Nightly usage report\nFio ChatGPT: Unavailable (Fio account not verified).\nOffice API today: Unavailable (Office API organization not verified).";
+  const envelope = value => `I'll check now.\n\nBEGIN ALFRED REPORT\n${value}\nEND ALFRED REPORT`;
+  assert.deepEqual(on.message_sending({ ...target, content: envelope(report) }, ctx), { content: report });
+  assert.equal(on.message_sending({ ...target, content: report }, ctx), undefined);
+  for (const content of [envelope(report) + "\nextra", envelope(report.replace("Unavailable (Fio account not verified).", "70% used")), envelope(envelope(report)), "I'll check now."]) {
+    assert.deepEqual(on.message_sending({ ...target, content }, ctx), { cancel: true, cancelReason: "scheduled_report_invalid" });
+  }
+  assert.notDeepEqual(on.message_sending({ ...target, threadId: 7, content: envelope(report) }, ctx), { content: report });
+  assert.equal(sent.length, 0);
+});
+
+test("client research requires one bounded report with sequential lines", () => {
+  const { on } = hooks();
+  const target = { to: "-1004478984902" };
+  const ctx = { ...tg, cronDelivery: { kind: "cron-direct-v1",
+    jobId: "25136fc6-4f13-4211-b071-d7f801003179", agentId: "main", channel: "telegram", ...target } };
+  const report = "**Importers**\n1. Verify the chamber directory.\n2. Draft one outreach angle.";
+  const content = `I'll check.\nBEGIN ALFRED REPORT\n${report}\nEND ALFRED REPORT`;
+  assert.deepEqual(on.message_sending({ ...target, content }, ctx), { content: report });
+  assert.equal(on.message_sending({ ...target, content: report }, ctx), undefined);
+  assert.equal(on.message_sending({ ...target, content: content.replace("2. ", "3. ") }, ctx).cancelReason, "scheduled_report_invalid");
+  assert.equal(on.message_sending({ ...target, content: report + "\n3. I will research another lead." }, ctx).cancelReason, "scheduled_report_invalid");
+});
+
 test("#412A: a registered reminder delivered by the scheduler posts in place with its age, no re-send", () => {
   const { on, sent, logs } = reminderHooks({ chatId: "-1001372947847", originMessageId: "10854" });
   const ctx = { ...tg, sessionKey: "agent:main:telegram:group:-1001372947847", cronDelivery: { kind: "cron-completion-v1", payloadKind: "script", jobId: JOB, agentId: "main", channel: "telegram", to: "-1001372947847" } };
