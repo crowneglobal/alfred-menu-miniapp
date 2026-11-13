@@ -24,3 +24,22 @@ test("job 868604fc: finds 'Alfred remind us bi monthly…' (10854), the last per
   const found = await findOriginMessage({ chat: "-1001372947847", threadId: null, createdAtMs: created, creatorId: "1078092674" }, read);
   assert.equal(found, "10854");
 });
+
+test("an alert feed job carries no age tag; an ordinary reminder still does", async () => {
+  const { DatabaseSync } = await import("node:sqlite");
+  const { mkdtempSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { jobCreatedAt, withAge } = await import("./reminder-card.mjs");
+  const file = join(mkdtempSync(join(tmpdir(), "age-")), "s.sqlite");
+  const db = new DatabaseSync(file);
+  db.exec("CREATE TABLE cron_jobs (job_id TEXT PRIMARY KEY, job_json TEXT)");
+  const put = db.prepare("INSERT INTO cron_jobs VALUES (?, ?)");
+  put.run("feed", JSON.stringify({ createdAtMs: 1000, payload: { kind: "command", env: { ALFRED_ALERT_FEED: "1" } } }));
+  put.run("plain", JSON.stringify({ createdAtMs: 1000, payload: { kind: "command", env: { OTHER: "1" } } }));
+  db.close();
+  assert.equal(jobCreatedAt("feed", file), null);
+  assert.equal(withAge("Entrance alert", jobCreatedAt("feed", file)), "Entrance alert");
+  assert.equal(jobCreatedAt("plain", file), 1000);
+  assert.match(withAge("Weigh in", jobCreatedAt("plain", file)), /^Weigh in \(\d+d\)$/);
+});

@@ -23,7 +23,10 @@ export function reminderJobId(sessionKey) {
 export function jobCreatedAt(jobId, file = STATE_DB) {
   const db = new DatabaseSync(file, { readOnly: true });
   try {
-    const row = db.prepare("SELECT json_extract(job_json, '$.createdAtMs') AS t FROM cron_jobs WHERE job_id = ?").get(jobId);
+    const row = db.prepare("SELECT json_extract(job_json, '$.createdAtMs') AS t, json_extract(job_json, '$.payload.env.ALFRED_ALERT_FEED') AS feed FROM cron_jobs WHERE job_id = ?").get(jobId);
+    // An alert feed (camera alerts, DRO 2026-11-13 "get rid of the 0D thing") is not a reminder that has
+    // been running for days; a job marked ALFRED_ALERT_FEED=1 carries no age tag.
+    if (String(row?.feed ?? "") === "1") return null;
     return Number.isFinite(Number(row?.t)) ? Number(row.t) : null;
   } finally { db.close(); }
 }
