@@ -119,7 +119,8 @@ function extractScheduledReport(jobId, content) {
   if (jobId === USAGE_REPORT_JOB) {
     // Account data is currently unverified. Accept only the exact status
     // report until the collector provides authenticated, account-bound data.
-    return report === USAGE_UNAVAILABLE ? report : null;
+    const withoutPeriods = text => text.split("\n").map(line => line.trim().replace(/\.$/, "")).join("\n");
+    return withoutPeriods(report) === withoutPeriods(USAGE_UNAVAILABLE) ? USAGE_UNAVAILABLE : null;
   }
   const [title, ...items] = report.split("\n");
   const isNumberedItem = (line, index) => {

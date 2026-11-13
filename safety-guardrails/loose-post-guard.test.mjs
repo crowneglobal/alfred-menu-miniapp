@@ -169,6 +169,7 @@ test("scoped scheduled report strips progress and rejects unverified account dat
   const report = "Nightly usage report\nFio ChatGPT: Unavailable (Fio account not verified).\nOffice API today: Unavailable (Office API organization not verified).";
   const envelope = value => `I'll check now.\n\nBEGIN ALFRED REPORT\n${value}\nEND ALFRED REPORT`;
   assert.deepEqual(on.message_sending({ ...target, content: envelope(report) }, ctx), { content: report });
+  assert.deepEqual(on.message_sending({ ...target, content: envelope(report.replaceAll(").", ")")) }, ctx), { content: report });
   assert.equal(on.message_sending({ ...target, content: report }, ctx), undefined);
   for (const content of [envelope(report) + "\nextra", envelope(report.replace("Unavailable (Fio account not verified).", "70% used")), envelope(envelope(report)), "I'll check now."]) {
     assert.deepEqual(on.message_sending({ ...target, content }, ctx), { cancel: true, cancelReason: "scheduled_report_invalid" });
