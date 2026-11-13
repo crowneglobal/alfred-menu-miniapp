@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync, existsSync, appendFileSync } from "fs";
+import { readFileSync, writeFileSync, existsSync, appendFileSync, mkdirSync, renameSync } from "fs";
 import { join } from "path";
 import { pathToFileURL } from "url";
 import { createHash } from "crypto";
@@ -19,12 +19,59 @@ import { DatabaseSync } from "node:sqlite";
 const HOME = process.env.HOME || "";
 const DIR = join(HOME, ".openclaw", "extensions", "outbound-spam-guard");
 const CONFIG_FILE = join(DIR, "config.json");
+
+// 2026-11-13 (DRO "23g do it"): the guard's records live outside its program folder. The gateway treats every
+// file in a plugin folder as program source, so a reload that read this folder while the guard appended to its
+// 105 MB log failed with "Plugin source changed while preparing its reload" and raised a false "guards did not
+// load" alarm. Records now live in ~/.openclaw/state/outbound-spam-guard.
+//
+// The move happens once, only in a gateway process that has just started: at that moment no older copy of this
+// code is still writing the old files. Every other process (a one-off openclaw command, a hot reload, a script)
+// only follows the ".migrated" marker, so it can never pull the records out from under a running gateway.
+export const GUARD_DATA_FILES = [
+  "guard-log.jsonl", "topicmap.json", "addressed.json", "inbound-state.json", "owner-addressed.json",
+  "parent-map.json", "synced-threads.json", "originated-threads.json", "fsc-trigger.json", "autoruns.json",
+  "auto-breadcrumb.json",
+];
+const MIGRATED_MARKER = ".migrated";
+const BOOT_WINDOW_SECONDS = 180;
+export function isFreshGatewayProcess(argv = process.argv, uptimeSeconds = process.uptime()) {
+  return uptimeSeconds < BOOT_WINDOW_SECONDS && /openclaw[\\/]dist[\\/]index\.js gateway(\s|$)/.test(argv.join(" "));
+}
+/** Move the record files from the program folder to the data folder. All or nothing; never throws. */
+export function migrateGuardData(fromDir, toDir, names = GUARD_DATA_FILES) {
+  const moved = [];
+  try {
+    mkdirSync(toDir, { recursive: true, mode: 0o700 });
+    if (existsSync(join(toDir, MIGRATED_MARKER))) return true;
+    for (const name of names) {
+      const from = join(fromDir, name), to = join(toDir, name);
+      if (existsSync(to)) continue; // another worker of this same boot moved it first
+      try { renameSync(from, to); moved.push(name); }
+      catch (error) { if (error?.code !== "ENOENT") throw error; }
+    }
+    writeFileSync(join(toDir, MIGRATED_MARKER), new Date().toISOString(), "utf-8");
+    return true;
+  } catch {
+    for (const name of moved) { try { renameSync(join(toDir, name), join(fromDir, name)); } catch { /* best effort */ } }
+    return false;
+  }
+}
+/** Where the records are read and written. Tests stay in the program folder unless SPAM_GUARD_DATA_DIR is set. */
+export function resolveGuardDataDir({ programDir = DIR, home = HOME, env = process.env, freshGateway = isFreshGatewayProcess() } = {}) {
+  if (env.SPAM_GUARD_DATA_DIR) return env.SPAM_GUARD_DATA_DIR;
+  if (env.NODE_TEST_CONTEXT) return programDir;
+  const dataDir = join(home, ".openclaw", "state", "outbound-spam-guard");
+  if (existsSync(join(dataDir, MIGRATED_MARKER))) return dataDir;
+  return freshGateway && migrateGuardData(programDir, dataDir) ? dataDir : programDir;
+}
+const DATA_DIR = resolveGuardDataDir();
 // Log target (Sami msg 2175): a `node --test` run must NOT write decide()'s rows into
 // the prod guard-log. Node's test runner sets NODE_TEST_CONTEXT, so under test we auto-
 // route to a throwaway file; SPAM_GUARD_LOG can override either way.
 const LOG_FILE =
   process.env.SPAM_GUARD_LOG ||
-  (process.env.NODE_TEST_CONTEXT ? join(DIR, "guard-log.test.jsonl") : join(DIR, "guard-log.jsonl"));
+  (process.env.NODE_TEST_CONTEXT ? join(DATA_DIR, "guard-log.test.jsonl") : join(DATA_DIR, "guard-log.jsonl"));
 
 const DEFAULT_CONFIG = {
   enabled: true,
@@ -698,7 +745,7 @@ const TOPICNAME_TTL_MS = 24 * 60 * 60 * 1000;
 // allowlistTopicNames/expense_topic rules could never fire outbound. We learn
 // threadId->title from every inbound (message_received exposes both) and resolve
 // it at send time. File-backed so a cron send in a separate worker still sees it.
-const TOPICMAP_FILE = join(DIR, "topicmap.json");
+const TOPICMAP_FILE = join(DATA_DIR, "topicmap.json");
 function loadTopicFile() {
   try { if (existsSync(TOPICMAP_FILE)) return JSON.parse(readFileSync(TOPICMAP_FILE, "utf-8")); }
   catch { /* ignore */ }
@@ -733,7 +780,7 @@ export function lookupTopicName(channel, conv, threadId, now = Date.now()) {
 // gateway restart wiped it and the whole group went silent until someone re-@mentioned
 // Alfred. Write-through to disk here + hydrate on boot (below) so live windows survive a
 // restart. Same topicmap.json pattern.
-const ADDRESSED_FILE = join(DIR, process.env.NODE_TEST_CONTEXT ? "addressed.test.json" : "addressed.json");
+const ADDRESSED_FILE = join(DATA_DIR, process.env.NODE_TEST_CONTEXT ? "addressed.test.json" : "addressed.json");
 function loadAddressedFile() {
   try { if (existsSync(ADDRESSED_FILE)) return JSON.parse(readFileSync(ADDRESSED_FILE, "utf-8")); }
   catch { /* ignore */ }
@@ -761,7 +808,7 @@ const LAST_INBOUND_TTL_MS = 60 * 60 * 1000;
 // File-backed alongside lastAddressed (Sami msg 2175): rule-g window-scope reads this
 // latest-inbound state, so it too must survive a restart or the addresser-scope check
 // loses its footing after boot.
-const INBOUND_STATE_FILE = join(DIR, process.env.NODE_TEST_CONTEXT ? "inbound-state.test.json" : "inbound-state.json");
+const INBOUND_STATE_FILE = join(DATA_DIR, process.env.NODE_TEST_CONTEXT ? "inbound-state.test.json" : "inbound-state.json");
 function loadInboundStateFile() {
   try { if (existsSync(INBOUND_STATE_FILE)) return JSON.parse(readFileSync(INBOUND_STATE_FILE, "utf-8")); }
   catch { /* ignore */ }
@@ -813,7 +860,7 @@ export function latestInbound(key, now = Date.now()) {
 // star-parent, hold-narration, rate cap) still runs first. File-backed for restart
 // survival, same pattern as addressed.json.
 const ownerAddressed = new Map(); // `${channel}:${conv}` -> { t, senderId, via }
-const OWNER_ADDRESSED_FILE = join(DIR, process.env.NODE_TEST_CONTEXT ? "owner-addressed.test.json" : "owner-addressed.json");
+const OWNER_ADDRESSED_FILE = join(DATA_DIR, process.env.NODE_TEST_CONTEXT ? "owner-addressed.test.json" : "owner-addressed.json");
 export function ownerConvKey(channel, conv) { return `${String(channel ?? "")}:${normalizeConv(conv)}`; }
 function loadOwnerAddressedFile() {
   try { if (existsSync(OWNER_ADDRESSED_FILE)) return JSON.parse(readFileSync(OWNER_ADDRESSED_FILE, "utf-8")); }
@@ -923,7 +970,7 @@ const INBOUND_MSG_TTL_MS = 24 * 60 * 60 * 1000;
 // File-backed (autoruns.json pattern): a reply-quote's parent inbound may have been
 // recorded by a different worker than the one running the send gate. Persist so
 // lookupParent resolves cross-process instead of over-allowing on a blind miss.
-const PARENT_FILE = join(DIR, "parent-map.json");
+const PARENT_FILE = join(DATA_DIR, "parent-map.json");
 function loadParentFile() {
   try { if (existsSync(PARENT_FILE)) return JSON.parse(readFileSync(PARENT_FILE, "utf-8")); }
   catch { /* ignore */ }
@@ -1021,7 +1068,7 @@ const SYNCED_TTL_MS = 24 * 60 * 60 * 1000;
 // File-backed (autoruns.json pattern): the ⭑ inbound that marks a thread guest-synced
 // and a later initiating send can land in different workers. Persist so isSyncedThread
 // (rule e) still fires cross-process instead of over-allowing on a blind miss.
-const SYNCED_FILE = join(DIR, "synced-threads.json");
+const SYNCED_FILE = join(DATA_DIR, "synced-threads.json");
 function loadSyncedFile() {
   try { if (existsSync(SYNCED_FILE)) return JSON.parse(readFileSync(SYNCED_FILE, "utf-8")); }
   catch { /* ignore */ }
@@ -1052,7 +1099,7 @@ export function isSyncedThread({ channel, conv, threadId }, now = Date.now()) {
 // Alfred-originated threads (Fio 2026-10-12): threadKey -> { t, by }. Stamped when an
 // owner-opened run has Alfred INITIATE (non-reply) into a thread; read by decide() to let
 // guest-bridge replies in that thread through. File-backed like synced-threads.json.
-const ORIGINATED_FILE = join(DIR, process.env.NODE_TEST_CONTEXT ? "originated-threads.test.json" : "originated-threads.json");
+const ORIGINATED_FILE = join(DATA_DIR, process.env.NODE_TEST_CONTEXT ? "originated-threads.test.json" : "originated-threads.json");
 function loadOriginatedFile() {
   try { if (existsSync(ORIGINATED_FILE)) return JSON.parse(readFileSync(ORIGINATED_FILE, "utf-8")); }
   catch { /* ignore */ }
@@ -1072,7 +1119,7 @@ export function recordOriginatedThread({ channel, conv, threadId, by }, now = Da
 }
 // FSC trigger window: ownerConvKey -> { t, senderId }. File-backed (inbound and send can
 // land in different workers). 30 min covers a multi-topic outreach run.
-const FSC_TRIGGER_FILE = join(DIR, process.env.NODE_TEST_CONTEXT ? "fsc-trigger.test.json" : "fsc-trigger.json");
+const FSC_TRIGGER_FILE = join(DATA_DIR, process.env.NODE_TEST_CONTEXT ? "fsc-trigger.test.json" : "fsc-trigger.json");
 const FSC_TRIGGER_TTL_MS = 30 * 60 * 1000;
 function loadFscTriggerFile() {
   try { if (existsSync(FSC_TRIGGER_FILE)) return JSON.parse(readFileSync(FSC_TRIGGER_FILE, "utf-8")); }
@@ -1179,7 +1226,7 @@ export function rapidFireCheck({ sessionKey, replyTo, runId, toolCallId, params 
 // per-chat sessionKey). Keying off runId could never match — that was the bug.
 // File-backed: cron turn + send can run in separate workers, so persist to disk
 // so whichever process runs before_tool_call can still resolve the automation turn.
-const AUTORUN_FILE = join(DIR, "autoruns.json");
+const AUTORUN_FILE = join(DATA_DIR, "autoruns.json");
 function loadAutoFile() {
   try { if (existsSync(AUTORUN_FILE)) return JSON.parse(readFileSync(AUTORUN_FILE, "utf-8")); }
   catch { /* ignore */ }
@@ -1215,7 +1262,7 @@ export function isAutomationSession(sessionKey, now = Date.now()) {
 // send inside the TTL is mislabeled) as a WATCHED risk, not a blocker. File-backed on the
 // autoruns.json pattern so a cron turn + its delivery in separate workers still resolve.
 let automationBreadcrumbTs = null;
-const AUTO_BREADCRUMB_FILE = join(DIR, "auto-breadcrumb.json");
+const AUTO_BREADCRUMB_FILE = join(DATA_DIR, "auto-breadcrumb.json");
 export function recordAutomationBreadcrumb(now = Date.now()) {
   automationBreadcrumbTs = now;
   try { writeFileSync(AUTO_BREADCRUMB_FILE, JSON.stringify({ t: now }), "utf-8"); }
