@@ -1,4 +1,5 @@
 import { registerPrivateMenus } from './private-menu.mjs';
+import { registerDirectMenuGuard } from './direct-menu-guard.mjs';
 import {registerUserAccessPolicy} from './user-access-policy.mjs';
 import {registerCrossGroupReplyPolicy} from './cross-group-reply-policy.mjs';
 import { registerSubjectReplyPolicy } from "./subject-reply-policy.mjs";
@@ -285,6 +286,7 @@ function calculateOverlap(inboundWords, outboundWords) {
 }
 
 export function register(api) {
+  registerDirectMenuGuard(api, { log: logGuard });
   registerUserAccessPolicy(api);
   registerCrossGroupReplyPolicy(api);
   registerAccountHistory(api);
