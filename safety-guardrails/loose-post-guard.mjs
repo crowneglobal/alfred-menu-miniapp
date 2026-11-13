@@ -187,13 +187,17 @@ export function registerLoosePostGuard(api, { log, isAutomationSession, resend =
       let content = originalContent;
       if (fallback.delete(content)) return;
       const scheduled = scheduledDelivery(event, ctx);
+      let validatedReport = false;
       if (scheduled?.agentText) {
         const report = extractScheduledReport(scheduled.jobId, content);
         if (report === null) {
           log({ event: "scheduled_report_rejected", jobId: scheduled.jobId });
           return { cancel: true, cancelReason: "scheduled_report_invalid" };
         }
-        if (report !== undefined) content = report;
+        if (report !== undefined) {
+          content = report;
+          validatedReport = true;
+        }
       }
       if (scheduled?.agentText && cronNarration(content)) {
         const chat = groupChatId(event?.to ?? ctx?.conversationId);
@@ -211,6 +215,7 @@ export function registerLoosePostGuard(api, { log, isAutomationSession, resend =
           return { cancel: true, cancelReason: "reminder_already_posted" };
         }
       }
+      if (validatedReport) return content === originalContent ? undefined : { content };
       const reminder = reminderPost(content, scheduled);
       if (reminder) return reminder;
       if (scheduled) return content === originalContent ? undefined : { content };

@@ -191,6 +191,16 @@ test("client research requires one bounded report with sequential lines", () => 
   assert.equal(on.message_sending({ ...target, content: report + "\n3. I will research another lead." }, ctx).cancelReason, "scheduled_report_invalid");
 });
 
+test("a validated client report keeps its exact title even with a reminder origin", () => {
+  const jobId = "25136fc6-4f13-4211-b071-d7f801003179";
+  const to = "-1004478984902";
+  const ctx = { ...tg, cronDelivery: { kind: "cron-direct-v1", jobId, agentId: "main", channel: "telegram", to } };
+  const { on } = hooks({ reminders: { job: () => ({ chatId: to }) }, createdAt: () => 1 });
+  const report = "**Importers**\n1. Verify the chamber directory.";
+  assert.deepEqual(on.message_sending({ to, content: `BEGIN ALFRED REPORT\n${report}\nEND ALFRED REPORT` }, ctx), { content: report });
+  assert.equal(on.message_sending({ to, content: report }, ctx), undefined);
+});
+
 test("#412A: a registered reminder delivered by the scheduler posts in place with its age, no re-send", () => {
   const { on, sent, logs } = reminderHooks({ chatId: "-1001372947847", originMessageId: "10854" });
   const ctx = { ...tg, sessionKey: "agent:main:telegram:group:-1001372947847", cronDelivery: { kind: "cron-completion-v1", payloadKind: "script", jobId: JOB, agentId: "main", channel: "telegram", to: "-1001372947847" } };
