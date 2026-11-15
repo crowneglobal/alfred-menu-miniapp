@@ -164,7 +164,7 @@ export function bridgeStandaloneCard(verdict, content) {
   return false;
 }
 
-export function registerLoosePostGuard(api, { log, isAutomationSession, resend = spawnResend, reminders, createdAt = jobCreatedAt, findOrigin = findOriginMessage, now = Date.now }) {
+export function registerLoosePostGuard(api, { log, isAutomationSession, resend = spawnResend, reminders, createdAt = jobCreatedAt, findOrigin = findOriginMessage, now = Date.now, networkRetry = null }) {
   // A reminder whose quoted re-send fails posts its own text once, unquoted, rather than being lost.
   const fallback = new Set();
   // #769A (DRO 2026-11-09, "you're posting this shit twice all the time"): an agent-turn reminder whose model sends
@@ -186,6 +186,9 @@ export function registerLoosePostGuard(api, { log, isAutomationSession, resend =
       const originalContent = String(event?.content ?? "");
       let content = originalContent;
       if (fallback.delete(content)) return;
+      // #1A (DRO 2026-11-15): an answer lost to a network drop is sent in place of core's "couldn't confirm" notice.
+      const saved = networkRetry?.onSending(event, ctx);
+      if (saved) return saved;
       const scheduled = scheduledDelivery(event, ctx);
       let validatedReport = false;
       if (scheduled?.agentText) {

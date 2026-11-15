@@ -16,6 +16,7 @@ import { registerLinkRead } from "./link-read-tool.mjs";
 import { registerVisualHandoff } from "./visual-handoff.mjs";
 import { registerReminderOrigin } from "./reminder-origin.mjs";
 import { registerLoosePostGuard } from "./loose-post-guard.mjs";
+import { createNetworkRetry } from "./network-retry.mjs";
 import { registerReminderList } from "./reminder-list-tool.mjs";
 import { readFileSync, existsSync, appendFileSync } from "fs";
 import { join } from "path";
@@ -776,7 +777,9 @@ export function register(api) {
   // ============================================================
   // HOOK 5: message_sent — logging (post-send)
   // ============================================================
+  const networkRetry = createNetworkRetry({ log: logGuard });
   api.on("message_sent", (event, _ctx) => {
+    try { networkRetry.onSent(event, _ctx); } catch (e) { logGuard({ event: "error", via: "network_retry", error: String(e?.message || e) }); }
     const to = event?.to || "unknown";
     const channelId = event?.channelId || "unknown";
     const success = event?.success ?? "unknown";
@@ -785,7 +788,7 @@ export function register(api) {
   });
 
   registerSubjectReplyPolicy(api, {log:logGuard});
-  registerLoosePostGuard(api, { log: logGuard, isAutomationSession: () => isAutomationSession, reminders });
+  registerLoosePostGuard(api, { log: logGuard, isAutomationSession: () => isAutomationSession, reminders, networkRetry });
   const gcfg = readGuardConfig();
   console.log(`[safety-guardrails] registered ✓ (before_tool_call parrot/ack gate, shadow=${gcfg.parrotShadowMode !== false}; reply-quote shadow=${gcfg.replyQuoteShadowMode !== false}; char-cap=${Number(gcfg.charCap) > 0 ? Number(gcfg.charCap) : 100} shadow-log; banned-phrase shadow=${gcfg.bannedPhraseShadowMode !== false}; offers shadow=${gcfg.offersShadowMode !== false}; insert shadow=${gcfg.insertShadowMode !== false}; narration shadow=${gcfg.narrationShadowMode !== false})`);
 }
