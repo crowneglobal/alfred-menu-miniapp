@@ -58,3 +58,22 @@ test('a video still being recorded asks for another tap instead of failing', asy
   assert.match(JSON.parse(calls.at(-1).body).text, /still recording/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('Save vehicle adds the look to the known list once and removes its button', async () => {
+  const { dir, calls, tap } = setup({ vehicleLook: 'white pickup truck' });
+  // setup() registers with the default known file, so register again with a temp one.
+  const knownFile = path.join(dir, 'known.json');
+  fs.writeFileSync(knownFile, JSON.stringify([{ name: 'The Chevy', looks: 'silver Chevrolet pickup truck' }]));
+  let handler; const sent = [];
+  registerCameraButtons({ config: { channels: { telegram: { botToken: 't' } } }, registerInteractiveHandler: (s) => { handler = s.handler; } },
+    { eventsDir: dir, knownFile, fetchImpl: async (url, o) => { sent.push({ method: url.split('/').pop(), body: o.body }); return { json: async () => ({ ok: true }) }; } });
+  const go = () => handler({ accountId: 'default', callbackId: 'cb', callback: { payload: 's:e1', chatId: '-1001', messageId: 50 } });
+  await go();
+  assert.deepEqual(JSON.parse(fs.readFileSync(knownFile, 'utf8')).map((k) => k.name), ['The Chevy', 'The white pickup truck']);
+  const edit = sent.find((c) => c.method === 'editMessageReplyMarkup');
+  assert.deepEqual(JSON.parse(edit.body).reply_markup.inline_keyboard[0].map((b) => b.text), ['Photos', 'Video']);
+  await go();
+  assert.equal(JSON.parse(fs.readFileSync(knownFile, 'utf8')).length, 2);
+  assert.equal(calls.length, 0);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

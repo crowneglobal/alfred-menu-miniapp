@@ -6,7 +6,9 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const EVENTS = path.join(os.homedir(), '.openclaw', 'workspace', 'projects', 'imou-tg-bridge', 'events');
+const BRIDGE = path.join(os.homedir(), '.openclaw', 'workspace', 'projects', 'imou-tg-bridge');
+const EVENTS = path.join(BRIDGE, 'events');
+const KNOWN = path.join(BRIDGE, 'known-vehicles.json');
 
 function clockOf(seconds) {
   const d = new Date(seconds * 1000);
@@ -14,13 +16,13 @@ function clockOf(seconds) {
   return `${h % 12 || 12}:${String(d.getMinutes()).padStart(2, '0')}${h < 12 ? 'am' : 'pm'}`;
 }
 
-export function registerCameraButtons(api, { fetchImpl = globalThis.fetch, eventsDir = EVENTS, readFile = (f) => fs.readFileSync(f) } = {}) {
+export function registerCameraButtons(api, { fetchImpl = globalThis.fetch, eventsDir = EVENTS, knownFile = KNOWN, readFile = (f) => fs.readFileSync(f) } = {}) {
   const busy = new Set();
   api.registerInteractiveHandler({ channel: 'telegram', namespace: 'imou', handler: async (ctx) => {
     const account = ctx.accountId ?? 'default';
     const tg = api.config?.channels?.telegram;
     const token = tg?.accounts?.[account]?.botToken ?? (account === 'default' ? tg?.botToken : null);
-    const m = /^([pv]):([\w-]{1,48})$/.exec(String(ctx.callback?.payload ?? ''));
+    const m = /^([pvs]):([\w-]{1,48})$/.exec(String(ctx.callback?.payload ?? ''));
     const chat = String(ctx.callback?.chatId ?? ctx.callbackMessage?.chatId ?? '');
     const post = Number(ctx.callback?.messageId ?? ctx.callbackMessage?.messageId);
     if (typeof token !== 'string' || !token || !m || !chat || !post) return { handled: true };
@@ -38,6 +40,28 @@ export function registerCameraButtons(api, { fetchImpl = globalThis.fetch, event
     try { event = JSON.parse(readFile(file).toString()); } catch { await tell('This event is no longer stored.'); return { handled: true }; }
     // The post must be the one this event was saved for.
     if (String(event.chat) !== chat || Number(event.messageId) !== post) { await tell('This button does not match its event.'); return { handled: true }; }
+    if (kind === 's') {
+      // "Save vehicle": remember this vehicle's look so Alfred names it from now on.
+      const look = String(event.vehicleLook ?? '');
+      if (!/^[a-z][a-z -]{3,40}$/.test(look)) { await tell('No vehicle was recorded for this event.'); return { handled: true }; }
+      let known = [];
+      try { known = JSON.parse(readFile(knownFile).toString()); } catch { known = []; }
+      if (!Array.isArray(known)) known = [];
+      const name = `The ${look}`;
+      if (known.some((k) => String(k.looks).toLowerCase() === look)) { await tell(`Already saved as "${known.find((k) => String(k.looks).toLowerCase() === look).name}".`); return { handled: true }; }
+      if (known.length >= 10) { await tell('Ten vehicles are already saved. Ask Alfred to remove one first.'); return { handled: true }; }
+      known.push({ name, looks: look });
+      fs.writeFileSync(knownFile, `${JSON.stringify(known, null, 2)}\n`);
+      event.vehicleSaved = Math.floor(Date.now() / 1000);
+      fs.writeFileSync(file, JSON.stringify(event), { mode: 0o600 });
+      // Drop the Save button from the post; the others stay.
+      const row = [];
+      if ((event.stills || []).length > 1) row.push({ text: 'Photos', callback_data: `imou:p:${key}` });
+      if (event.video) row.push({ text: 'Video', callback_data: `imou:v:${key}` });
+      await call('editMessageReplyMarkup', { chat_id: chat, message_id: post, reply_markup: { inline_keyboard: row.length ? [row] : [] } }).catch(() => {});
+      await tell(`Saved. Alfred will now say "${name} just arrived".`);
+      return { handled: true };
+    }
     const sentKey = kind === 'p' ? 'photosSent' : 'videoSent';
     if (event[sentKey]) { await tell(kind === 'p' ? 'The photos are already posted under this alert.' : 'The video is already posted under this alert.'); return { handled: true }; }
     if (busy.has(`${key}:${kind}`)) { await tell('Sending now.'); return { handled: true }; }
