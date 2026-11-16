@@ -14,7 +14,7 @@ function setup(event) {
   let handler;
   registerCameraButtons({ config: { channels: { telegram: { botToken: 'test-token' } } }, registerInteractiveHandler: (s) => { assert.equal(s.namespace, 'imou'); handler = s.handler; } },
     { eventsDir: dir, fetchImpl: async (url, o) => { calls.push({ method: url.split('/').pop(), body: o.body }); return { json: async () => ({ ok: true }) }; } });
-  const tap = (payload, over = {}) => handler({ accountId: 'default', callbackId: 'cb', callback: { payload, chatId: '-1001', messageId: 50 }, ...over });
+  const tap = (payload, over = {}) => handler({ accountId: 'default', callbackId: 'cb', threadId: 1, callback: { payload, chatId: '-1001', messageId: 50 }, ...over });
   return { dir, calls, tap };
 }
 
@@ -26,6 +26,7 @@ test('Photos sends the event pictures once, quietly, as a reply under the post',
   assert.equal(send.body.get('chat_id'), '-1001');
   assert.equal(JSON.parse(send.body.get('reply_parameters')).message_id, 50);
   assert.equal(send.body.get('disable_notification'), 'true');
+  assert.equal(send.body.get('message_thread_id'), null);
   assert.equal(JSON.parse(send.body.get('media')).length, 2);
   // A second tap posts nothing more.
   await tap('p:e1');

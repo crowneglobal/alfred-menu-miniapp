@@ -68,7 +68,8 @@ export function registerCameraButtons(api, { fetchImpl = globalThis.fetch, event
     busy.add(`${key}:${kind}`);
     try {
       const reply = { chat_id: chat, reply_parameters: JSON.stringify({ message_id: post, allow_sending_without_reply: true }), disable_notification: 'true' };
-      if (ctx.threadId != null) reply.message_thread_id = String(ctx.threadId);
+      // No thread id: the reply target already puts it in the right topic, and
+      // Telegram refuses the General topic's id ("message thread not found", 2026-11-16).
       const form = new FormData();
       for (const [k, v] of Object.entries(reply)) form.set(k, v);
       let result;
