@@ -1,0 +1,60 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { registerCameraButtons } from './camera-buttons.mjs';
+
+function setup(event) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'camera-buttons-'));
+  const stills = [0, 1].map((i) => { const f = path.join(dir, `e1-${i}.jpg`); fs.writeFileSync(f, 'jpg'); return f; });
+  const video = path.join(dir, 'e1-followup.mp4'); fs.writeFileSync(video, 'mp4');
+  fs.writeFileSync(path.join(dir, 'e1.json'), JSON.stringify({ id: 'e1', chat: '-1001', messageId: 50, stills, video, time: 1000, videoStartedAt: 1070, ...event }));
+  const calls = [];
+  let handler;
+  registerCameraButtons({ config: { channels: { telegram: { botToken: 'test-token' } } }, registerInteractiveHandler: (s) => { assert.equal(s.namespace, 'imou'); handler = s.handler; } },
+    { eventsDir: dir, fetchImpl: async (url, o) => { calls.push({ method: url.split('/').pop(), body: o.body }); return { json: async () => ({ ok: true }) }; } });
+  const tap = (payload, over = {}) => handler({ accountId: 'default', callbackId: 'cb', callback: { payload, chatId: '-1001', messageId: 50 }, ...over });
+  return { dir, calls, tap };
+}
+
+test('Photos sends the event pictures once, quietly, as a reply under the post', async () => {
+  const { dir, calls, tap } = setup();
+  assert.deepEqual(await tap('p:e1'), { handled: true });
+  const send = calls.find((c) => c.method === 'sendMediaGroup');
+  assert.ok(send);
+  assert.equal(send.body.get('chat_id'), '-1001');
+  assert.equal(JSON.parse(send.body.get('reply_parameters')).message_id, 50);
+  assert.equal(send.body.get('disable_notification'), 'true');
+  assert.equal(JSON.parse(send.body.get('media')).length, 2);
+  // A second tap posts nothing more.
+  await tap('p:e1');
+  assert.equal(calls.filter((c) => c.method === 'sendMediaGroup').length, 1);
+  assert.match(JSON.parse(calls.at(-1).body).text, /already posted/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('Video sends the saved recording and says how long after the alert it was taken', async () => {
+  const { dir, calls, tap } = setup();
+  await tap('v:e1');
+  const send = calls.find((c) => c.method === 'sendVideo');
+  assert.match(send.body.get('caption'), /^Live view recorded 70 seconds after the /);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a button on another post, an unknown event or a bad payload sends nothing', async () => {
+  const { dir, calls, tap } = setup();
+  await tap('p:e1', { callback: { payload: 'p:e1', chatId: '-1001', messageId: 51 } });
+  await tap('p:missing');
+  await tap('p:../../etc');
+  assert.equal(calls.filter((c) => /^send/.test(c.method)).length, 0);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a video still being recorded asks for another tap instead of failing', async () => {
+  const { dir, calls, tap } = setup({ video: '/nonexistent/x.mp4', videoStartedAt: Math.floor(Date.now() / 1000) - 5 });
+  await tap('v:e1');
+  assert.equal(calls.filter((c) => c.method === 'sendVideo').length, 0);
+  assert.match(JSON.parse(calls.at(-1).body).text, /still recording/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});

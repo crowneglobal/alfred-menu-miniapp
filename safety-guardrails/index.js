@@ -1,4 +1,5 @@
 import { registerPrivateMenus } from './private-menu.mjs';
+import { registerCameraButtons } from './camera-buttons.mjs';
 import { registerDirectMenuGuard } from './direct-menu-guard.mjs';
 import {registerUserAccessPolicy} from './user-access-policy.mjs';
 import {registerCrossGroupReplyPolicy} from './cross-group-reply-policy.mjs';
@@ -294,6 +295,7 @@ export function register(api) {
   registerGroupInventory(api);
   registerOwnerCode(api);
   registerPrivateMenus(api);
+  registerCameraButtons(api);
   registerPinMiniApp(api, { auth: ownerAuth });
   registerLinkRead(api);
   registerCapabilityCheck(api, { log: logGuard });
