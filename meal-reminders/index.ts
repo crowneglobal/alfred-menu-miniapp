@@ -1,7 +1,8 @@
 // @ts-nocheck
 // Durable callbacks: mutate the exact native reminder; no timers or delayed sends.
 import {applyCodeReminderAction,requestCodeReminderRpc} from '/opt/homebrew/lib/node_modules/openclaw/dist/code-reminder-actions.mjs';
-import {readRecord,renderRecord} from '/opt/homebrew/lib/node_modules/openclaw/dist/code-reminder-record.mjs';
+import {readRecord,renderRecord,payloadForRecord} from '/opt/homebrew/lib/node_modules/openclaw/dist/code-reminder-record.mjs';
+import {createReplyChain} from './reply-chain.mjs';
 import {formatReminderCardDetails} from '/opt/homebrew/lib/node_modules/openclaw/dist/reminder-card-presentation.mjs';
 import {lookupReminderMessage} from '/opt/homebrew/lib/node_modules/openclaw/dist/reminder-message-binding.mjs';
 import {r as getRuntimeConfig} from '/opt/homebrew/lib/node_modules/openclaw/dist/io.runtime-BOdk1dW9.mjs';
@@ -14,6 +15,8 @@ import path from 'node:path';
 const smart=createSmartReminderActions({lookup:lookupReminderMessage,rpc:requestCodeReminderRpc,readRecord,renderRecord,formatDetails:formatReminderCardDetails,
  resolveBot:accountId=>{const a=resolveTelegramAccount({cfg:getRuntimeConfig(),accountId});return a.enabled&&a.accountId===accountId?botIdFromToken(a.token):undefined;},
  tapLog:path.join(os.homedir(),'.openclaw','state','smart-reminders','taps.jsonl')});
+const smartBot=accountId=>{const a=resolveTelegramAccount({cfg:getRuntimeConfig(),accountId});return a.enabled&&a.accountId===accountId?botIdFromToken(a.token):undefined;};
+const smartState=path.join(os.homedir(),'.openclaw','state','smart-reminders');
 const SMART_ALLOWED=/^(This (?:button|older card|reminder|is an older)|The (?:saved reminder|reminder changed)|Unsupported reminder action)/;
 async function smartHandle(ctx,api,action) {
  const arg=ctx.callback.payload;
@@ -69,6 +72,12 @@ export default {register(api){
  api.registerInteractiveHandler({channel:'telegram',namespace:'meal-snooze',handler:ctx=>handle(ctx,api,'snooze')});
  api.registerInteractiveHandler({channel:'telegram',namespace:'meal-done',handler:ctx=>handle(ctx,api,'complete')});
  api.registerInteractiveHandler({channel:'telegram',namespace:'rem-snooze',handler:async ctx=>{const out=await handle(ctx,api,'snooze');try{smart.noteSnooze(ctx,null,Number(ctx.callback.payload.split(':')[0]));}catch{}return out;}});
+ // Each reminder follows its own thread: the next card swipe-replies to the last action,
+ // and "back in 3 days" style replies move the next reminder. Never blocks or posts.
+ const chain=createReplyChain({lookup:lookupReminderMessage,rpc:requestCodeReminderRpc,resolveBot:smartBot,readRecord,payloadForRecord,
+  file:path.join(smartState,'chain.json'),tapLog:path.join(smartState,'taps.jsonl'),log:m=>api.logger.warn('smart-reminders: '+m)});
+ api.on('message_received',(event,ctx)=>{try{chain.onReceived(event,ctx).catch(()=>{});}catch{}});
+ api.on('message_sent',(event)=>{try{chain.onSent(event).catch(()=>{});}catch{}});
  for(const [namespace,action] of [['rem-hold','hold'],['rem-done','done'],['rem-up','up'],['rem-down','down']])
   api.registerInteractiveHandler({channel:'telegram',namespace,handler:ctx=>smartHandle(ctx,api,action)});
 }};
