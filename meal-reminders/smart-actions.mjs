@@ -25,11 +25,22 @@ export function smartButtons() {
       { label: '1 week', value: 'rem-hold:7' },
     ] },
     { type: 'buttons', buttons: [
+      { label: 'Alfred, do it', value: 'rem-unblock:go', style: 'primary' },
       { label: 'Done', value: 'rem-done:stop', style: 'success' },
+    ] },
+    { type: 'buttons', buttons: [
       { label: 'Helpful', value: 'rem-up:vote' },
       { label: 'Not helpful', value: 'rem-down:vote' },
     ] },
   ] };
+}
+/** What Alfred is asked when someone taps "Alfred, do it". The reminder text is quoted as data. */
+export function unblockRequest(text) {
+  const quoted = String(text ?? '').replace(/^MEDIA:.*\n?/, '').replace(/\s+/g, ' ').trim().slice(0, 600);
+  return `Alfred, this reminder keeps coming back without progress: "${quoted}". Take it off our plate. `
+    + 'Work out what is actually blocking it, do every part you can do yourself right now with the tools and access you have, '
+    + 'and reply here once: what you did, and the single thing you still need from a named person, if anything. '
+    + 'Do not just repeat the reminder.';
 }
 const toKeyboard = presentation => presentation?.blocks?.map(block =>
   block.buttons.map(b => ({ text: b.label, callback_data: b.value, ...(b.style ? { style: b.style } : {}) })));
@@ -115,6 +126,14 @@ export function createSmartReminderActions(deps) {
         }
         return { action: 'done', duplicate: true, jobId: job.id, message: [renderRecord(saved), 'Marked done. This reminder is stopped.', formatDetails(job)].filter(Boolean).join('\n\n') };
       });
+    },
+    /** Hands the reminder to Alfred as a job to move forward, in the tapper's name and chat. */
+    async unblock(ctx) {
+      const b = binding(ctx);
+      const job = await rpc('cron.get', { id: b.jobId }), saved = readRecord(job);
+      if (!saved) throw Error('The saved reminder could not be verified.');
+      record(base(ctx, b, 'unblock'));
+      return { action: 'unblock', jobId: b.jobId, submitText: unblockRequest(renderRecord(saved)) };
     },
     /** Feedback changes nothing on the reminder. It is saved for the six-hour check. */
     async vote(ctx, vote) {

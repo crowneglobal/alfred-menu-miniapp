@@ -24,6 +24,7 @@ async function smartHandle(ctx,api,action) {
  try {
   if(action==='hold')result=await smart.hold(ctx,Number(arg));
   else if(action==='done')result=await smart.done(ctx);
+  else if(action==='unblock')result=await smart.unblock(ctx);
   else result=await smart.vote(ctx,action);
  } catch(error) {
   api.logger.warn('smart-reminders: action not confirmed: '+String(error?.message??error).slice(0,240));
@@ -32,6 +33,7 @@ async function smartHandle(ctx,api,action) {
   try{await ctx.respond.editMessage({text:(base+'\n\nAction not applied: '+reason).slice(0,3900),buttons:smartKeyboard()});}catch{api.logger.warn('smart-reminders: unable to show action status');}
   return {handled:true};
  }
+ if(result.action==='unblock')return {handled:true,submitText:result.submitText};
  try {
   if(result.action==='hold')await ctx.respond.editMessage({text:result.message,buttons:result.buttons??smartKeyboard()});
   else if(result.action==='done')await ctx.respond.editMessage({text:result.message,buttons:[[{text:'Done',callback_data:'meal-done:__noop',style:'success'}]]});
@@ -78,6 +80,6 @@ export default {register(api){
   file:path.join(smartState,'chain.json'),tapLog:path.join(smartState,'taps.jsonl'),log:m=>api.logger.warn('smart-reminders: '+m)});
  api.on('message_received',(event,ctx)=>{try{chain.onReceived(event,ctx).catch(()=>{});}catch{}});
  api.on('message_sent',(event)=>{try{chain.onSent(event).catch(()=>{});}catch{}});
- for(const [namespace,action] of [['rem-hold','hold'],['rem-done','done'],['rem-up','up'],['rem-down','down']])
+ for(const [namespace,action] of [['rem-hold','hold'],['rem-done','done'],['rem-unblock','unblock'],['rem-up','up'],['rem-down','down']])
   api.registerInteractiveHandler({channel:'telegram',namespace,handler:ctx=>smartHandle(ctx,api,action)});
 }};

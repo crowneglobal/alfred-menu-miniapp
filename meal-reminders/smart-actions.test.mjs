@@ -34,7 +34,7 @@ function world(overrides={}) {
 
 test('the button rows are valid saved reminder buttons',()=>{
   const r=validateRecord({version:1,text:'x',presentation:smartButtons()});
-  assert.deepEqual(r.presentation.blocks.map(b=>b.buttons.map(x=>x.label)),[['Snooze 30 min','3 days','1 week'],['Done','Helpful','Not helpful']]);
+  assert.deepEqual(r.presentation.blocks.map(b=>b.buttons.map(x=>x.label)),[['Snooze 30 min','3 days','1 week'],['Alfred, do it','Done'],['Helpful','Not helpful']]);
 });
 
 test('"3 days" holds the reminder so it skips two mornings and fires on the third',async()=>{
@@ -47,7 +47,7 @@ test('"3 days" holds the reminder so it skips two mornings and fires on the thir
   assert.equal(evaluateCodeReminderTrigger(w.job(),nineAm(18)).fire,false);
   assert.equal(evaluateCodeReminderTrigger(w.job(),nineAm(19)).fire,true);
   assert.match(out.message,/^Upwork chargeback follow-up\.\n\nNext reminder moved to after Wed, Nov 18, 9:05 PM\.\n\nℹ️ .*Held until/);
-  assert.equal(out.buttons.length,2,'the card keeps its buttons');
+  assert.equal(out.buttons.length,3,'the card keeps its buttons');
   assert.equal(w.job().enabled,true);
   assert.deepEqual(w.taps().map(t=>[t.action,t.days,t.senderId]),[['hold',3,'1078092674']]);
 });
@@ -82,3 +82,13 @@ test('refusals: stranger, unlinked card, old card, odd length, one-time reminder
 });
 
 test('hold time math',()=>{ assert.equal(holdUntil(NOW,7),'2026-11-23T03:05:00Z'); });
+
+test('"Alfred, do it" hands the reminder to Alfred as a job and changes nothing on the reminder',async()=>{
+  const w=world();
+  const out=await w.actions.unblock(w.ctx);
+  assert.match(out.submitText,/^Alfred, this reminder keeps coming back without progress: "Upwork chargeback follow-up\."/);
+  assert.match(out.submitText,/do every part you can do yourself right now/);
+  assert.equal(w.calls.filter(c=>c[0]==='cron.update').length,0);
+  assert.deepEqual(w.taps().map(t=>t.action),['unblock']);
+  const stranger=world({unauthorized:true}); await assert.rejects(stranger.actions.unblock(stranger.ctx),/authorized sender/);
+});
