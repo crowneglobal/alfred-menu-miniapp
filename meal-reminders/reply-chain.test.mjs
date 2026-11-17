@@ -79,3 +79,11 @@ test('once its thread has moved, a long reminder shrinks to its opening sentence
   const log=fs.readFileSync(path.join(w.dir,'taps.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
   assert.equal(log[0].action,'shortened'); assert.equal(log[0].original,long,'the first wording is kept for undo');
 });
+
+test('works when the gateway leaves ctx.channelId empty and puts the reply facts in metadata',async()=>{
+  const w=world();
+  await w.chain.onReceived({content:'any news?',from:'telegram:'+CHAT,metadata:{provider:'telegram',to:'telegram:'+CHAT,messageId:'3418',replyToId:'3417',senderId:'1078092674'}},{conversationId:'telegram:'+CHAT});
+  assert.equal(w.record().replyToId,'3418');
+  await w.chain.onReceived({content:'x',metadata:{provider:'whatsapp',messageId:'5',replyToId:'3417'}},{conversationId:'whatsapp:123456789'});
+  assert.equal(w.record().replyToId,'3418','other channels are ignored');
+});

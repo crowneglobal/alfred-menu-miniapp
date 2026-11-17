@@ -81,8 +81,14 @@ export function createReplyChain(deps) {
           channelId: ctx?.channelId ?? null, conversation: shape(ctx?.conversationId), from: shape(event?.from), account: ctx?.accountId ?? null,
           hasReply: event?.replyToId != null, metaReply: event?.metadata?.replyToId != null, hasMessageId: event?.messageId != null, thread: shape(event?.threadId) }) + '\n', { mode: 0o600 });
       } catch {} }
-      if (ctx?.channelId !== 'telegram' || !event?.replyToId || !event.messageId) return null;
-      const account = ctx.accountId ?? 'default', chat = chatOf(ctx.conversationId ?? event.from);
+      // The gateway does not always fill ctx.channelId, and reply facts can sit in event.metadata
+      // (the spam guard reads them the same way), so accept either place and fall back sensibly.
+      const md = event?.metadata ?? {};
+      const channel = ctx?.channelId ?? md.provider ?? md.originatingChannel ?? 'telegram';
+      const replyTo = event?.replyToId ?? md.replyToId, messageId = event?.messageId ?? md.messageId;
+      if (channel !== 'telegram' || !replyTo || !messageId) return null;
+      event = { ...event, replyToId: String(replyTo), messageId: String(messageId), threadId: event.threadId ?? md.threadId, senderId: event.senderId ?? md.senderId };
+      const account = ctx?.accountId ?? 'default', chat = chatOf(ctx?.conversationId ?? md.to ?? md.originatingTo ?? event.from);
       if (!chat) return null;
       const jobId = reminderFor(account, chat, event.threadId, event.replyToId);
       if (!jobId) return null;
