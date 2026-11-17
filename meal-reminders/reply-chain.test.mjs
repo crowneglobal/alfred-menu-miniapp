@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import {createReplyChain,daysFromText} from './reply-chain.mjs';
+import {createReplyChain,daysFromText,shortReminderText,BLOCKER_ASK} from './reply-chain.mjs';
 import {readRecord,payloadForRecord,assertCodeReminderWrite,evaluateCodeReminderTrigger} from '/opt/homebrew/lib/node_modules/openclaw/dist/code-reminder-record.mjs';
 
 // Fake scheduler and fake card store only. No real reminder or chat is touched.
@@ -62,4 +62,20 @@ test('date wording',()=>{
   for(const [text,days] of [['back in 3 days',3],['en dos semanas te aviso',14],['in a week',7],['dentro de 5 días',5],['next week',7],['la próxima semana',7],
     ['tomorrow',null],['en la mañana',null],['3 days ago it broke',null],['in 90 days',null],['print 3 days',null]])
     assert.equal(daysFromText(text),days,text);
+});
+
+test('once its thread has moved, a long reminder shrinks to its opening sentence plus the blocker question',async()=>{
+  const long='Upwork $429 chargeback follow-up. Alfred: gather the filed Upwork dispute, contract, delivery promises, weekly follow-ups and refund outcome for Peggy. Peggy submits once the evidence is ready. Darren or Peggy, reply when the bank submission is complete so this daily reminder can be stopped.';
+  assert.equal(shortReminderText(long),'Upwork $429 chargeback follow-up. '+BLOCKER_ASK);
+  assert.equal(shortReminderText('Short one.'),null);
+  assert.equal(shortReminderText('Day {N} of the long counter reminder '+'x'.repeat(200)),null,'counters keep their wording');
+  assert.equal(shortReminderText(shortReminderText(long)),null,'never shortened twice');
+  const w=world();
+  // give the fake reminder the long wording, then let someone reply in its thread
+  const j=w.job(); j.payload=payloadForRecord({version:1,text:long,replyToId:'3399'});
+  await w.chain.onReceived({messageId:'3418',replyToId:'3417',content:'any news?'},w.ctx);
+  assert.equal(w.record().text,'Upwork $429 chargeback follow-up. '+BLOCKER_ASK);
+  assert.equal(w.record().replyToId,'3418');
+  const log=fs.readFileSync(path.join(w.dir,'taps.jsonl'),'utf8').trim().split('\n').map(JSON.parse);
+  assert.equal(log[0].action,'shortened'); assert.equal(log[0].original,long,'the first wording is kept for undo');
 });

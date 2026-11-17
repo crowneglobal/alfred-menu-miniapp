@@ -17,6 +17,15 @@ export function daysFromText(text) {
   else if (/(?:^|[^\p{L}])(?:next week|(?:la\s+)?pr[oó]xima semana|semana que viene)(?![\p{L}])/u.test(t)) days = 7;
   return Number.isInteger(days) && days >= 1 && days <= MAX_DAYS ? days : null;
 }
+/** Once a reminder's thread has moved, the long first wording is spam (DRO 2026-11-17): keep its
+ *  opening sentence and ask for the one blocker. The swipe-reply already carries the context. */
+export const BLOCKER_ASK = 'Still open. What is the one thing blocking it?';
+export function shortReminderText(text) {
+  const t = String(text ?? '').trim();
+  if (t.length <= 160 || t.includes(BLOCKER_ASK) || /\{N\}|\{VALUE\}/.test(t)) return null;
+  const first = (/^[\s\S]{1,120}?[.!?](?=\s|$)/.exec(t)?.[0] ?? t.slice(0, 100).replace(/\s+\S*$/, '') + '.').replace(/\s+/g, ' ').trim();
+  return `${first} ${BLOCKER_ASK}`;
+}
 const chatOf = value => /-?\d{5,}/.exec(String(value ?? ''))?.[0];
 
 export function createReplyChain(deps) {
@@ -44,7 +53,11 @@ export function createReplyChain(deps) {
     const job = await rpc('cron.get', { id: jobId }), record = readRecord(job);
     if (!record || job.enabled !== true || String(job.delivery?.to) !== chat) return null;
     const patch = {};
-    if (replyToId && record.replyToId !== String(replyToId)) patch.payload = payloadForRecord({ ...record, replyToId: String(replyToId) });
+    if (replyToId && record.replyToId !== String(replyToId)) {
+      const short = record.rotation || record.media ? null : shortReminderText(record.text);
+      if (short) note({ at: now(), action: 'shortened', jobId, chatId: chat, original: record.text });
+      patch.payload = payloadForRecord({ ...record, replyToId: String(replyToId), ...(short ? { text: short } : {}) });
+    }
     let until;
     if (days && job.trigger?.once !== true) { until = holdUntil(now(), days); patch.trigger = holdTrigger(until); }
     if (!Object.keys(patch).length) return { replyToId: record.replyToId };
