@@ -26,7 +26,8 @@ const DEFAULTS = {
   shadow: true, // shadow-first: audit + log, suppress the Sami alert until proven
   expected: ["outbound-spam-guard", "rules-enforcer", "safety-guardrails", "send-fallback"],
   doctorCommand: "/opt/homebrew/bin/openclaw plugins doctor",
-  doctorTimeoutMs: 60000,
+  // 2026-11-17: the check took 224s on a busy Mac; at the old 60s limit it was cut off and read as "no guards".
+  doctorTimeoutMs: 600000,
   bootDelayMs: 12000, // let all plugins finish loading before we shell out
   alertChatId: "-1003547617051",
   alertThreadId: "81",
@@ -46,6 +47,11 @@ export function parseDoctor(output, expected) {
     (re.test(text) ? present : missing).push(name);
   }
   return { present, missing, ok: missing.length === 0 };
+}
+
+// Pure + testable: did the time limit (or an outside signal) stop the check before it finished?
+export function wasCutOff(err) {
+  return !!err && (err.killed === true || (typeof err.signal === "string" && err.signal !== ""));
 }
 
 function logLine(obj) {
@@ -87,8 +93,10 @@ function runAudit(cfg) {
   exec(cfg.doctorCommand, { timeout: cfg.doctorTimeoutMs, env: process.env, maxBuffer: 8 * 1024 * 1024 },
     async (err, stdout, stderr) => {
       const output = String(stdout || "") + "\n" + String(stderr || "");
-      // A hard spawn failure with no usable output means we could not verify at all.
-      if (err && !/registered\s+✓/.test(output)) {
+      // A hard spawn failure with no usable output means we could not verify at all. So does a check cut
+      // off by the time limit: its partial output lists only the add-ons that had loaded so far, and reading
+      // that as "guards missing" raised a false all-night alarm (2026-11-17 1:39am).
+      if (err && (wasCutOff(err) || !/registered\s+✓/.test(output))) {
         logLine({ event: "audit_error", pid: process.pid, error: String(err?.message || err) });
         console.error("[boot-registration-audit] audit could not run:", err?.message || err);
         if (!cfg.shadow) {

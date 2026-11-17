@@ -3,7 +3,8 @@
 process.env.NODE_TEST_CONTEXT = "1";
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { parseDoctor } from "./index.js";
+import { parseDoctor, wasCutOff } from "./index.js";
+import { readFileSync } from "node:fs";
 
 const EXPECTED = ["outbound-spam-guard", "rules-enforcer", "safety-guardrails", "send-fallback"];
 
@@ -51,4 +52,14 @@ test("a substring name is not matched by a different bracket tag", () => {
   const r = parseDoctor(tricky, ["send-fallback"]);
   assert.equal(r.ok, false);
   assert.deepEqual(r.missing, ["send-fallback"]);
+});
+
+test("a check stopped by the time limit is 'could not run', never 'guards missing' (2026-11-17)", () => {
+  assert.equal(wasCutOff({ killed: true, signal: "SIGTERM" }), true);
+  assert.equal(wasCutOff({ killed: false, signal: "SIGKILL" }), true);
+  assert.equal(wasCutOff({ killed: false, signal: null, code: 1 }), false); // doctor exits 1 with full output
+  assert.equal(wasCutOff(null), false);
+  const src = readFileSync(new URL("./index.js", import.meta.url), "utf-8");
+  assert.match(src, /if \(err && \(wasCutOff\(err\) \|\|/);
+  assert.ok(Number(/doctorTimeoutMs: (\d+)/.exec(src)[1]) >= 600000, "the full check took 224s on a busy Mac");
 });
