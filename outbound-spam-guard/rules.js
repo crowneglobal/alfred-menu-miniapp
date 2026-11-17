@@ -667,6 +667,7 @@ export function looksLikePostSendNarration(content) {
 // owner-approved plain lines; any bridge <footer> is kept. Unaddressed chats still drop them (#309A, below).
 const EMPTY_NOTICE_CORE_RE = /^\s*⚠️?\s*Agent couldn['’]t generate a response\.\s*Please try again\.?\s*/u;
 const FAILED_NOTICE_CORE_RE = /^\s*⚠️?\s*(?:Agent couldn['’]t generate a response\.\s*Note: some tool actions may have already been executed[^<]*|Agent run failed \(model: [^)]*\)\.?[^<]*|OpenClaw couldn['’]t produce or deliver a reply\.[^<]*)/u;
+const NO_SUMMARY_NOTICE_RE = /^\s*([^\n]{1,80}\n+)?\s*The tool run finished, but no final summary was produced\.\s*I did not repeat any completed actions\.?\s*$/u;
 const UPDATE_CAUSE_RE = /during gateway restart|was reloaded or disabled|gateway (?:is )?restarting/i;
 export const NOTHING_TO_ADD_TEXT = "Let me know if I can assist here with anything else.";
 export const MODEL_FAILED_TEXT = "Your message was received, but my brain (the AI model) failed while answering. Please send it again.";
@@ -682,6 +683,10 @@ export function failureNoticeRewrite(content) {
   }
   const empty = EMPTY_NOTICE_CORE_RE.exec(rest);
   if (empty && empty[0].length === rest.length) return NOTHING_TO_ADD_TEXT + footerOf(t);
+  // 2026-11-16 (Deiby chat, "Confío en Alfred"): core's newer empty-answer notice, posted when every model chose
+  // silence after a tool step. Same owner rule as the notice above; a one-line card title in front is kept.
+  const noSummary = NO_SUMMARY_NOTICE_RE.exec(rest);
+  if (noSummary) return (noSummary[1] ?? "") + NOTHING_TO_ADD_TEXT + footerOf(t);
   return null;
 }
 export function isFailureOrEmptyNotice(content) { return isEmptyAnswerNotice(content) || failureNoticeRewrite(content) !== null; }

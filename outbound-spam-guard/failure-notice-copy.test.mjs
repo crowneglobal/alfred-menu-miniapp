@@ -19,3 +19,11 @@ test("real answers and quoted notices are never rewritten", () => {
   assert.equal(failureNoticeRewrite("Agent couldn't generate a response. Please try again. Here is the flyer anyway."), null);
   assert.equal(isFailureOrEmptyNotice("⚠️ Agent run failed (model: openai/gpt-6-astra)."), true);
 });
+test("no-final-summary notice (2026-11-16) gets the nothing-to-add line; title and footer kept", () => {
+  const N = "The tool run finished, but no final summary was produced. I did not repeat any completed actions.";
+  assert.equal(failureNoticeRewrite(N), NOTHING_TO_ADD_TEXT);
+  assert.equal(failureNoticeRewrite("Group Auto Pin Preview\n" + N + "\n" + FOOT), "Group Auto Pin Preview\n" + NOTHING_TO_ADD_TEXT + "\n" + FOOT);
+  assert.equal(isFailureOrEmptyNotice(N), true);
+  assert.equal(failureNoticeRewrite("You saw this: " + N + " Here is why."), null);
+  assert.equal(failureNoticeRewrite("Line one\nLine two\n" + N), null);
+});
