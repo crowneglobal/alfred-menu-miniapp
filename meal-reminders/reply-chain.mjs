@@ -32,6 +32,7 @@ export function createReplyChain(deps) {
   const { lookup, rpc, resolveBot, readRecord, payloadForRecord, now = Date.now, file, tapLog, log = () => {} } = deps;
   let links = null;           // "account|chat|message" -> reminder id
   const awaiting = new Map(); // session -> the reminder whose thread Alfred is answering
+  let probes = 0;
   const load = () => { if (!links) { try { links = new Map(JSON.parse(fs.readFileSync(file, 'utf8'))); } catch { links = new Map(); } } return links; };
   const save = () => {
     while (links.size > MAX_LINKS) links.delete(links.keys().next().value);
@@ -71,6 +72,15 @@ export function createReplyChain(deps) {
   return {
     /** A person replied inside a reminder's thread. */
     async onReceived(event, ctx) {
+      // Shape probe (2026-11-17): the first 40 events record field NAMES and id shapes only, never text,
+      // so a silent mismatch between this hook and the gateway's real event can be seen.
+      if (probes < 40 && tapLog) { probes++; try {
+        const shape = v => v == null ? null : String(v).replace(/\d/g, '9').slice(0, 40);
+        fs.mkdirSync(path.dirname(tapLog), { recursive: true, mode: 0o700 });
+        fs.appendFileSync(path.join(path.dirname(tapLog), 'probe.jsonl'), JSON.stringify({ at: now(), eventKeys: Object.keys(event ?? {}), ctxKeys: Object.keys(ctx ?? {}),
+          channelId: ctx?.channelId ?? null, conversation: shape(ctx?.conversationId), from: shape(event?.from), account: ctx?.accountId ?? null,
+          hasReply: event?.replyToId != null, metaReply: event?.metadata?.replyToId != null, hasMessageId: event?.messageId != null, thread: shape(event?.threadId) }) + '\n', { mode: 0o600 });
+      } catch {} }
       if (ctx?.channelId !== 'telegram' || !event?.replyToId || !event.messageId) return null;
       const account = ctx.accountId ?? 'default', chat = chatOf(ctx.conversationId ?? event.from);
       if (!chat) return null;
