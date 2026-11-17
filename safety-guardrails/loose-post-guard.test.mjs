@@ -268,3 +268,16 @@ test("#769A: a scheduler post with no earlier tool send from its run is untouche
   t += 16 * 60 * 1000;
   assert.notEqual(on.message_sending({ to: "-1003709395725", threadId: "1", content: "Goal" }, scheduler)?.cancel, true);
 });
+
+test('mute reaction: a reply into a silenced thread is recognised; other chats, DMs and channels are not', async () => {
+  const { mutedThreadOf } = await import('./loose-post-guard.mjs');
+  const registry = { isMuted: (account, chat, id) => account === 'default' && chat === '-100999' && id === '77' };
+  const ctx = { channelId: 'telegram', accountId: 'default' };
+  assert.deepEqual(mutedThreadOf({ to: 'telegram:-100999', replyToId: '77' }, ctx, registry), { chat: '-100999', replyTo: '77' });
+  assert.deepEqual(mutedThreadOf({ to: '-100999:topic:5' }, { ...ctx, messageId: '77' }, registry), { chat: '-100999', replyTo: '77' });
+  assert.equal(mutedThreadOf({ to: 'telegram:-100999', replyToId: '78' }, ctx, registry), null);
+  assert.equal(mutedThreadOf({ to: 'telegram:-100111', replyToId: '77' }, ctx, registry), null);
+  assert.equal(mutedThreadOf({ to: 'telegram:1078092674', replyToId: '77' }, ctx, registry), null);
+  assert.equal(mutedThreadOf({ to: 'telegram:-100999', replyToId: '77' }, { channelId: 'whatsapp' }, registry), null);
+  assert.equal(mutedThreadOf({ to: 'telegram:-100999', replyToId: '77' }, ctx, undefined), null);
+});

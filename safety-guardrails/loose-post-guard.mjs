@@ -164,6 +164,18 @@ export function bridgeStandaloneCard(verdict, content) {
   return false;
 }
 
+/** The muted thread a Telegram send would land in: its reply target, or the comment that started the turn. */
+export function mutedThreadOf(event, ctx, registry = globalThis[Symbol.for("alfred.telegram-mute")]) {
+  if (!registry || (ctx?.channelId ?? event?.metadata?.channel) !== "telegram") return null;
+  const chat = String(event?.to ?? ctx?.conversationId ?? "").replace(/^telegram:/i, "").replace(/^(group|supergroup|channel|user):/i, "").split(":")[0];
+  if (!/^-\d+$/.test(chat)) return null;
+  const accountId = String(ctx?.accountId ?? "default");
+  for (const id of [event?.replyToId, ctx?.messageId]) {
+    if (id == null || !/^\d+$/.test(String(id))) continue;
+    if (registry.isMuted(accountId, chat, String(id))) return { chat, replyTo: String(id) };
+  }
+  return null;
+}
 export function registerLoosePostGuard(api, { log, isAutomationSession, resend = spawnResend, reminders, createdAt = jobCreatedAt, findOrigin = findOriginMessage, now = Date.now, networkRetry = null }) {
   // A reminder whose quoted re-send fails posts its own text once, unquoted, rather than being lost.
   const fallback = new Set();
@@ -189,6 +201,13 @@ export function registerLoosePostGuard(api, { log, isAutomationSession, resend =
       // #1A (DRO 2026-11-15): an answer lost to a network drop is sent in place of core's "couldn't confirm" notice.
       const saved = networkRetry?.onSending(event, ctx);
       if (saved) return saved;
+      // Mute reaction (DRO 2026-11-17, "how do we kill him midship to shut him up? … with a reaction"): a 🙊 on a thread
+      // also stops a reply Alfred was still writing to it. The gateway keeps the muted threads (alfred-telegram-mute.mjs).
+      const mutedBy = mutedThreadOf(event, ctx);
+      if (mutedBy) {
+        log({ event: "muted_thread_reply_cancelled", chat: mutedBy.chat, replyToId: mutedBy.replyTo, content: originalContent.slice(0, 300) });
+        return { cancel: true, cancelReason: "muted_by_reaction" };
+      }
       const scheduled = scheduledDelivery(event, ctx);
       let validatedReport = false;
       if (scheduled?.agentText) {
