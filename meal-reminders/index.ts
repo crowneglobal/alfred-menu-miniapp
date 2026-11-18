@@ -86,6 +86,7 @@ export default {register(api){
   file:path.join(smartState,'chain.json'),tapLog:path.join(smartState,'taps.jsonl'),log:m=>api.logger.warn('smart-reminders: '+m)});
  let seen=0;
  api.logger.warn('smart-reminders: thread tracker registered');
+ try{fs.mkdirSync(smartState,{recursive:true,mode:0o700});fs.writeFileSync(path.join(smartState,'registered.json'),JSON.stringify({at:new Date().toISOString(),pid:process.pid,helpers:'by-change-time'}));}catch(error){api.logger.warn('smart-reminders: marker not written: '+String(error?.message??error).slice(0,120));}
  api.on('message_received',(event,ctx)=>{
   if(seen<3){seen++;api.logger.warn('smart-reminders: received event '+seen+' ctx='+Object.keys(ctx??{}).join(',')+' channel='+String(ctx?.channelId)+' reply='+(event?.replyToId!=null));}
   try{chain.onReceived(event,ctx).catch(error=>api.logger.warn('smart-reminders: tracker failed: '+String(error?.message??error).slice(0,160)));}catch(error){api.logger.warn('smart-reminders: tracker threw: '+String(error?.message??error).slice(0,160));}
