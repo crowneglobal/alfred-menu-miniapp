@@ -18,6 +18,7 @@ import { registerVisualHandoff } from "./visual-handoff.mjs";
 import { registerReminderOrigin } from "./reminder-origin.mjs";
 import { registerLoosePostGuard } from "./loose-post-guard.mjs";
 import { createNetworkRetry } from "./network-retry.mjs";
+import { createUnsolicitedLimit } from "./unsolicited-limit.mjs";
 import { registerReminderList } from "./reminder-list-tool.mjs";
 import { readFileSync, existsSync, appendFileSync } from "fs";
 import { join } from "path";
@@ -790,7 +791,7 @@ export function register(api) {
   });
 
   registerSubjectReplyPolicy(api, {log:logGuard});
-  registerLoosePostGuard(api, { log: logGuard, isAutomationSession: () => isAutomationSession, reminders, networkRetry });
+  registerLoosePostGuard(api, { log: logGuard, isAutomationSession: () => isAutomationSession, reminders, networkRetry, unsolicitedLimit: createUnsolicitedLimit({ log: logGuard }) });
   const gcfg = readGuardConfig();
   console.log(`[safety-guardrails] registered ✓ (before_tool_call parrot/ack gate, shadow=${gcfg.parrotShadowMode !== false}; reply-quote shadow=${gcfg.replyQuoteShadowMode !== false}; char-cap=${Number(gcfg.charCap) > 0 ? Number(gcfg.charCap) : 100} shadow-log; banned-phrase shadow=${gcfg.bannedPhraseShadowMode !== false}; offers shadow=${gcfg.offersShadowMode !== false}; insert shadow=${gcfg.insertShadowMode !== false}; narration shadow=${gcfg.narrationShadowMode !== false})`);
 }

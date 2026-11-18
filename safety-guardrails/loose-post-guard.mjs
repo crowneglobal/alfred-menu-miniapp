@@ -179,7 +179,7 @@ export function mutedThreadOf(event, ctx, registry = globalThis[Symbol.for("alfr
   }
   return null;
 }
-export function registerLoosePostGuard(api, { log, isAutomationSession, resend = spawnResend, reminders, createdAt = jobCreatedAt, findOrigin = findOriginMessage, now = Date.now, networkRetry = null }) {
+export function registerLoosePostGuard(api, { log, isAutomationSession, resend = spawnResend, reminders, createdAt = jobCreatedAt, findOrigin = findOriginMessage, now = Date.now, networkRetry = null, unsolicitedLimit = null }) {
   // A reminder whose quoted re-send fails posts its own text once, unquoted, rather than being lost.
   const fallback = new Set();
   // #769A (DRO 2026-11-09, "you're posting this shit twice all the time"): an agent-turn reminder whose model sends
@@ -191,6 +191,7 @@ export function registerLoosePostGuard(api, { log, isAutomationSession, resend =
   api.on("message_received", (event, ctx) => {
     try {
       if ((ctx?.channelId ?? event?.channel) !== "telegram") return;
+      if (String(event?.senderId ?? "") !== BOT_USER_ID) unsolicitedLimit?.onReceived(event, ctx);
       const chat = groupChatId(ctx?.conversationId ?? event?.conversationId ?? event?.from);
       if (!chat || !present(event?.messageId) || String(event?.senderId ?? "") === BOT_USER_ID) return;
       noteHumanMessage(chat, present(event?.threadId) ? String(event.threadId) : null, present(event?.senderId) ? String(event.senderId) : null, event.messageId);
@@ -211,6 +212,10 @@ export function registerLoosePostGuard(api, { log, isAutomationSession, resend =
         log({ event: "muted_thread_reply_cancelled", chat: mutedBy.chat, replyToId: mutedBy.replyTo, content: originalContent.slice(0, 300) });
         return { cancel: true, cancelReason: "muted_by_reaction" };
       }
+      // DRO 2026-11-18: one unsolicited Alfred comment per thread; further posts started by comments that do not address
+      // him are cancelled until he is named, one of his messages is swiped, or the thread has been quiet for six hours.
+      const overLimit = unsolicitedLimit?.onSending(event, ctx);
+      if (overLimit) return overLimit;
       const scheduled = scheduledDelivery(event, ctx);
       let validatedReport = false;
       if (scheduled?.agentText) {
