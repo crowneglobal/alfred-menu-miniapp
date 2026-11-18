@@ -114,7 +114,10 @@ function extractScheduledReport(jobId, content) {
   const wrapped = start !== -1 || end !== -1;
   if (wrapped && (start < 0 || end !== lines.length - 1 || end <= start ||
       lines.lastIndexOf("BEGIN ALFRED REPORT") !== start)) return null;
-  const report = (wrapped ? lines.slice(start + 1, end) : lines).join("\n");
+  // Blank lines inside the envelope are dropped: the report writer keeps adding one after the
+  // begin marker and before the end marker, and every such report was discarded (2026-11-18).
+  const report = (wrapped ? lines.slice(start + 1, end) : lines)
+    .map((line) => line.trimEnd()).filter((line) => line.trim()).join("\n");
   if (!report || report.length > 600 || cronNarration(report)) return null;
   if (jobId === USAGE_REPORT_JOB) {
     // Account data is currently unverified. Accept only the exact status

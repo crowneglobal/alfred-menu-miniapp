@@ -198,6 +198,8 @@ test("a validated client report keeps its exact title even with a reminder origi
   const { on } = hooks({ reminders: { job: () => ({ chatId: to }) }, createdAt: () => 1 });
   const report = "**Importers**\n1. Verify the chamber directory.";
   assert.deepEqual(on.message_sending({ to, content: `BEGIN ALFRED REPORT\n${report}\nEND ALFRED REPORT` }, ctx), { content: report });
+  // 2026-11-18: blank lines the writer puts inside the envelope must not discard the report.
+  assert.deepEqual(on.message_sending({ to, content: `I'll research.\n\nBEGIN ALFRED REPORT\n\n${report}\n\nEND ALFRED REPORT` }, ctx), { content: report });
   assert.equal(on.message_sending({ to, content: report }, ctx), undefined);
 });
 
