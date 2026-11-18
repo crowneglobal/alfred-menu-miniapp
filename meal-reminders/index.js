@@ -83,7 +83,12 @@ export default {register(api){
  // and "back in 3 days" style replies move the next reminder. Never blocks or posts.
  const chain=createReplyChain({lookup:lookupReminderMessage,rpc:requestCodeReminderRpc,resolveBot:smartBot,readRecord,payloadForRecord,
   file:path.join(smartState,'chain.json'),tapLog:path.join(smartState,'taps.jsonl'),log:m=>api.logger.warn('smart-reminders: '+m)});
- api.on('message_received',(event,ctx)=>{try{chain.onReceived(event,ctx).catch(()=>{});}catch{}});
+ let seen=0;
+ api.logger.warn('smart-reminders: thread tracker registered');
+ api.on('message_received',(event,ctx)=>{
+  if(seen<3){seen++;api.logger.warn('smart-reminders: received event '+seen+' ctx='+Object.keys(ctx??{}).join(',')+' channel='+String(ctx?.channelId)+' reply='+(event?.replyToId!=null));}
+  try{chain.onReceived(event,ctx).catch(error=>api.logger.warn('smart-reminders: tracker failed: '+String(error?.message??error).slice(0,160)));}catch(error){api.logger.warn('smart-reminders: tracker threw: '+String(error?.message??error).slice(0,160));}
+ });
  api.on('message_sent',(event)=>{try{chain.onSent(event).catch(()=>{});}catch{}});
  for(const [namespace,action] of [['rem-hold','hold'],['rem-done','done'],['rem-unblock','unblock'],['rem-up','up'],['rem-down','down']])
   api.registerInteractiveHandler({channel:'telegram',namespace,handler:ctx=>smartHandle(ctx,api,action)});
