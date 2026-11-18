@@ -20,15 +20,20 @@ export function addressesAlfred(event) {
   if (event?.wasMentioned === true || event?.explicitlyMentionedBot === true) return true;
   if (Array.isArray(event?.implicitMentionKinds) && event.implicitMentionKinds.length > 0) return true;
   const meta = event?.metadata ?? {};
-  if (meta.wasMentioned === true || /alfred/i.test(String(meta.replyToSender ?? event?.replyToSender ?? ""))) return true;
+  if (meta.wasMentioned === true) return true;
+  // A swipe on one of Alfred's messages speaks to him. Every post in a forum topic "replies" to the topic's first
+  // message, so a reply target equal to the topic id is not a swipe (12:46pm, a relayed WhatsApp line reopened the thread).
+  const replyTo = String(meta.replyToId ?? event?.replyToId ?? ""), topic = String(event?.threadId ?? meta.threadId ?? "");
+  if (/alfred/i.test(String(meta.replyToSender ?? event?.replyToSender ?? "")) && !(replyTo && replyTo === topic)) return true;
   const text = String(event?.content ?? "");
   if (/^callback_data:/.test(text)) return true; // a button tap is a request
   return /@alfred4bot\b/i.test(text) || NAME_AT_SENTENCE_START.test(text) || NAME_AT_SENTENCE_END.test(text) || COMMAND.test(text);
 }
 
-export function createUnsolicitedLimit({ log = () => {}, now = Date.now, quietMs = 6 * 60 * 60 * 1000, resendMs = 2 * 60 * 1000, limit = 1 } = {}) {
+export function createUnsolicitedLimit({ log = () => {}, now = Date.now, quietMs = 6 * 60 * 60 * 1000, resendMs = 2 * 60 * 1000, untargetedMs = 10 * 60 * 1000, limit = 1 } = {}) {
   const inbound = new Map(); // "<chat>:<messageId>" -> { addressed, thread, at }
   const threads = new Map(); // "<chat>:<topic>" -> { count, at, passed: [{ text, at }] }
+  const latest = new Map(); // "<chat>:<topic>" -> { last: inbound record, addressedAt }
   const remember = (map, key, value, max) => { map.delete(key); map.set(key, value); if (map.size > max) map.delete(map.keys().next().value); };
 
   // message_received: note whether the comment speaks to Alfred; one that does reopens the thread for him.
@@ -39,7 +44,9 @@ export function createUnsolicitedLimit({ log = () => {}, now = Date.now, quietMs
     if (!chat || !/^\d+$/.test(id) || event?.senderIsBot === true || event?.isBot === true) return;
     const thread = `${chat}:${event?.threadId ?? ""}`;
     const addressed = addressesAlfred(event);
-    remember(inbound, `${chat}:${id}`, { addressed, thread, at: now() }, 4000);
+    const record = { addressed, thread, at: now() };
+    remember(inbound, `${chat}:${id}`, record, 4000);
+    remember(latest, thread, { last: record, addressedAt: addressed ? now() : latest.get(thread)?.addressedAt ?? null }, 2000);
     if (addressed) threads.delete(thread);
   }
 
@@ -48,8 +55,22 @@ export function createUnsolicitedLimit({ log = () => {}, now = Date.now, quietMs
     if ((ctx?.channelId ?? event?.metadata?.channel) !== "telegram") return;
     const chat = chatOf(event?.to ?? ctx?.conversationId);
     if (!chat) return;
-    const started = [ctx?.messageId, event?.replyToId].map((id) => (id != null && /^\d+$/.test(String(id)) ? inbound.get(`${chat}:${id}`) : null)).find(Boolean);
-    if (!started || started.addressed) return;
+    let started = [ctx?.messageId, event?.replyToId].map((id) => (id != null && /^\d+$/.test(String(id)) ? inbound.get(`${chat}:${id}`) : null)).find(Boolean);
+    if (!started) {
+      // A post with no reply target and no starting comment (12:47pm, TRX Honda topic: two more answers went out this
+      // way). In a live group conversation it belongs to the thread's newest comment, unless someone addressed Alfred
+      // there in the last ten minutes. Scheduled jobs and sub-agents are never judged this way.
+      const session = String(ctx?.sessionKey ?? "");
+      const group = /:telegram:group:(-\d+)(?::topic:(\d+))?$/.exec(session);
+      // The gateway's own "I couldn't confirm … reached this chat" notice carries no session at all.
+      const notice = !session && /^I couldn['’]t confirm /.test(core(event?.content));
+      if (!notice && (!group || group[1] !== chat || /:cron:|:subagent:|heartbeat/i.test(session))) return;
+      const topic = event?.threadId ?? event?.metadata?.threadId ?? group?.[2] ?? "";
+      const recent = latest.get(`${chat}:${topic}`) ?? latest.get(`${chat}:${group?.[2] ?? ""}`);
+      if (!recent || now() - recent.last.at > untargetedMs || (recent.addressedAt != null && now() - recent.addressedAt < untargetedMs)) return;
+      started = recent.last;
+    }
+    if (started.addressed) return;
     const text = core(event?.content);
     if (!text) return;
     const state = threads.get(started.thread);

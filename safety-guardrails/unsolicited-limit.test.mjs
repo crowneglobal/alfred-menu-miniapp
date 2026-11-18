@@ -73,3 +73,25 @@ test("what counts as speaking to Alfred", () => {
   for (const event of [{ content: "Motor de cambios ?" }, { content: "I just updated \"Alfred\" and the new system is up" }, { content: "Alfred’s answer was wrong" }, { content: "x", implicitMentionKinds: [] }, { content: "x", metadata: { replyToSender: "Message Received" } }])
     assert.equal(addressesAlfred(event), false, JSON.stringify(event));
 });
+
+test("12:47pm TRX Honda: answers sent with no reply target are judged by the thread's newest comment; a relayed line in the topic does not reopen it", () => {
+  let time = 0;
+  const log = [], guard = createUnsolicitedLimit({ log: (e) => log.push(e), now: () => time });
+  const session = { channelId: "telegram", sessionKey: `agent:main:telegram:group:${CHAT}:topic:${TOPIC}` };
+  guard.onReceived(...rx(2890, "El motor de cambios vino hace poco de una agencia en SJ te acuerdas"));
+  guard.onReceived(...rx(2891, "Entonces tiene garantía. Seguro que fallo que presenta ??"));
+  // The WhatsApp relay posts Miguel's line into the topic; its reply target is the topic's first message.
+  guard.onReceived(...rx(2892, "_📱__ Miguel Rivas <<_", { metadata: { replyToId: TOPIC, replyToSender: "Alfred (you)" } }));
+  assert.equal(guard.onSending(...tx(2890, "1. Darren, I found Miguel saying he was installing the shift motor on February 10, 2025.")), undefined);
+  time += 35_000;
+  for (const text of ["1. Darren, warranty depends on the purchase date and dealer’s terms.", "1. Darren, the motor failure isn’t established by Miguel’s message."])
+    assert.equal(guard.onSending({ to: `telegram:${CHAT}`, threadId: TOPIC, content: text }, session)?.cancel, true, text);
+  assert.equal(guard.onSending({ to: `telegram:${CHAT}`, threadId: TOPIC, content: "I couldn’t confirm whether my previous reply reached this chat, so I won’t resend it automatically." }, { channelId: "telegram" })?.cancel, true, "the gateway's sessionless notice");
+  // A scheduled job posting into the same topic is not judged by the conversation.
+  assert.equal(guard.onSending({ to: `telegram:${CHAT}`, threadId: TOPIC, content: "Daily parts sourcing report for the Honda." }, { channelId: "telegram", sessionKey: "agent:main:cron:abc:run:1" }), undefined);
+  // Once Alfred is named, his untargeted answers pass for the next ten minutes.
+  guard.onReceived(...rx(2896, "Alfred cuanto cuesta el motor"));
+  guard.onReceived(...rx(2897, "y la computadora"));
+  assert.equal(guard.onSending({ to: `telegram:${CHAT}`, threadId: TOPIC, content: "The shift motor costs about 180 dollars at the dealer." }, session), undefined);
+  assert.equal(addressesAlfred({ content: "ok", threadId: "5", metadata: { replyToId: "77", replyToSender: "Alfred (you)" } }), true, "a real swipe on Alfred still counts");
+});
