@@ -1,11 +1,16 @@
 {
   "id": "meal-reminders",
   "name": "Meal Reminders",
-  "description": "Makes meal-reminder and bedtime card buttons (snooze / completed) actually work when tapped.",
+  "description": "Reminder card buttons (snooze, move, done, Alfred do it, feedback) and thread tracking so each reminder follows its own conversation.",
   "version": "1.0.0",
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
     "properties": {}
+  },
+  "activation": {
+    "onCapabilities": [
+      "hook"
+    ]
   }
 }
