@@ -8,13 +8,10 @@ import {r as getRuntimeConfig} from '/opt/homebrew/lib/node_modules/openclaw/dis
 import {a as resolveTelegramAccount} from '/opt/homebrew/lib/node_modules/openclaw/dist/accounts-CNK3nIbK.mjs';
 import {n as botIdFromToken} from '/opt/homebrew/lib/node_modules/openclaw/dist/token-fingerprint-BpDQKiz7.mjs';
 import fs from 'node:fs';
-import {fileURLToPath} from 'node:url';
-// A reload re-reads this file but Node keeps the first copy of any helper it already imported,
-// so helpers are loaded by their change time: an edited helper is a new module (found 2026-11-17,
-// when a day of tracker fixes reported "live" and never ran).
-const fresh=name=>{const file=fileURLToPath(new URL(name,import.meta.url));return import(new URL(name,import.meta.url).href+'?v='+Math.trunc(fs.statSync(file).mtimeMs));};
-const {createSmartReminderActions,smartButtons}=await fresh('./smart-actions.mjs');
-const {createReplyChain}=await fresh('./reply-chain.mjs');
+// Plain imports only: the gateway loads add-ons with require(), which refuses a file that
+// awaits at the top level (that mistake kept this add-on from loading on 2026-11-18).
+import {createSmartReminderActions,smartButtons} from './smart-actions.mjs';
+import {createReplyChain} from './reply-chain.mjs';
 import os from 'node:os';
 import path from 'node:path';
 // Smart reminder buttons (#1A, 2026-11-16): move the next reminder, mark done, rate it.
