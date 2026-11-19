@@ -108,7 +108,7 @@ export function createSmartReminderActions(deps) {
         record(base(ctx, b, 'hold', { days, until: iso }));
         const zone = job.schedule?.tz ?? 'America/Costa_Rica';
         return { action: 'hold', until: iso, jobId: job.id, buttons: toKeyboard(saved.presentation),
-          message: [renderRecord(saved), `Next reminder moved to after ${stamp(Date.parse(iso), zone)}.`, formatDetails(verified)].filter(Boolean).join('\n\n') };
+          message: [renderRecord(saved), `Next reminder moved to after ${stamp(Date.parse(iso), zone)}.`, formatDetails(verified, { nowMs: now() })].filter(Boolean).join('\n\n') };
       });
     },
     /** Done stops the standing reminder. It stays saved and can be switched back on. */
@@ -122,9 +122,9 @@ export function createSmartReminderActions(deps) {
           const verified = await rpc('cron.get', { id: job.id });
           if (verified.enabled !== false) throw updateError ?? Error('The reminder change was not confirmed.');
           record(base(ctx, b, 'done'));
-          return { action: 'done', jobId: job.id, message: [renderRecord(saved), 'Marked done. This reminder is stopped.', formatDetails(verified)].filter(Boolean).join('\n\n') };
+          return { action: 'done', jobId: job.id, message: [renderRecord(saved), 'Marked done. This reminder is stopped.', formatDetails(verified, { nowMs: now() })].filter(Boolean).join('\n\n') };
         }
-        return { action: 'done', duplicate: true, jobId: job.id, message: [renderRecord(saved), 'Marked done. This reminder is stopped.', formatDetails(job)].filter(Boolean).join('\n\n') };
+        return { action: 'done', duplicate: true, jobId: job.id, message: [renderRecord(saved), 'Marked done. This reminder is stopped.', formatDetails(job, { nowMs: now() })].filter(Boolean).join('\n\n') };
       });
     },
     /** Hands the reminder to Alfred as a job to move forward, in the tapper's name and chat. */
