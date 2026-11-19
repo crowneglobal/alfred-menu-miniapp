@@ -12,6 +12,7 @@ import fs from 'node:fs';
 // awaits at the top level (that mistake kept this add-on from loading on 2026-11-18).
 import {createSmartReminderActions,smartButtons} from './smart-actions.mjs';
 import {createReplyChain} from './reply-chain.mjs';
+import {createReminderPolls} from './polls.mjs';
 import os from 'node:os';
 import path from 'node:path';
 // Smart reminder buttons (#1A, 2026-11-16): move the next reminder, mark done, rate it.
@@ -81,6 +82,10 @@ export default {register(api){
  // and "back in 3 days" style replies move the next reminder. Never blocks or posts.
  const chain=createReplyChain({lookup:lookupReminderMessage,rpc:requestCodeReminderRpc,resolveBot:smartBot,readRecord,payloadForRecord,
   file:path.join(smartState,'chain.json'),tapLog:path.join(smartState,'taps.jsonl'),log:m=>api.logger.warn('smart-reminders: '+m)});
+ // A reminder that has a poll set for it is followed by that poll, so people answer with one tap.
+ // The gateway calls this hook when Telegram has accepted a reminder card.
+ const polls=createReminderPolls({file:path.join(smartState,'polls.json'),tapLog:path.join(smartState,'taps.jsonl'),log:m=>api.logger.warn('smart-reminders: '+m)});
+ globalThis[Symbol.for('alfred.reminder.accepted')]=event=>{try{polls.onAccepted(event).catch(()=>{});}catch{}};
  let seen=0;
  api.logger.warn('smart-reminders: thread tracker registered');
  try{fs.mkdirSync(smartState,{recursive:true,mode:0o700});fs.writeFileSync(path.join(smartState,'registered.json'),JSON.stringify({at:new Date().toISOString(),pid:process.pid,helpers:'by-change-time'}));}catch(error){api.logger.warn('smart-reminders: marker not written: '+String(error?.message??error).slice(0,120));}
