@@ -102,6 +102,22 @@ export function cronNarration(content) {
   return CRON_NARRATION.some((re) => re.test(text));
 }
 
+// DRO 2026-11-19 ("SO FIX THIS", scheduled posts shown as suppressed): a scheduled AI job often ends with its own
+// lead-in ("I'll read the plan and produce the review.") followed by the real post. Cancelling the whole text lost
+// the real post every run. Keep what comes after the last lead-in paragraph, and only when none of it is narration:
+// a run that only narrated, or that reports it could not do the work, stays cancelled exactly as before.
+const CRON_LEAD_IN = /^\s*(?:now,?\s+)?(?:i['’]ll|i will|let me|i['’]m going to|i am going to|checking|continuing|starting)\b/i;
+export function scheduledPostAfterLeadIn(content) {
+  const paragraphs = String(content ?? "").split(/\n\s*\n/).map((p) => p.trim()).filter(Boolean);
+  let last = -1;
+  paragraphs.forEach((p, i) => { if (CRON_LEAD_IN.test(p)) last = i; });
+  if (last < 0) return null;
+  const rest = paragraphs.slice(last + 1);
+  if (!rest.length || rest.some((p) => cronNarration(p))) return null;
+  const text = rest.join("\n\n");
+  return text.length >= 20 ? text : null;
+}
+
 // Only these two scheduled reports use the report envelope.
 const USAGE_REPORT_JOB = "67c693d1-9298-4203-8f76-1c5d7e392375";
 const CLIENT_REPORT_JOB = "25136fc6-4f13-4211-b071-d7f801003179";
@@ -227,6 +243,13 @@ export function registerLoosePostGuard(api, { log, isAutomationSession, resend =
         if (report !== undefined) {
           content = report;
           validatedReport = true;
+        }
+      }
+      if (scheduled?.agentText && cronNarration(content)) {
+        const kept = scheduledPostAfterLeadIn(content);
+        if (kept) {
+          log({ event: "cron_lead_in_trimmed", jobId: scheduled.jobId, dropped: content.length - kept.length, kept: kept.slice(0, 200) });
+          content = kept;
         }
       }
       if (scheduled?.agentText && cronNarration(content)) {

@@ -283,3 +283,31 @@ test('mute reaction: a reply into a silenced thread is recognised; other chats, 
   assert.equal(mutedThreadOf({ to: 'telegram:-100999', replyToId: '77' }, { channelId: 'whatsapp' }, registry), null);
   assert.equal(mutedThreadOf({ to: 'telegram:-100999', replyToId: '77' }, ctx, undefined), null);
 });
+
+// DRO 2026-11-19: a scheduled AI post that opens with the model's own lead-in keeps its real content.
+import { scheduledPostAfterLeadIn } from "./loose-post-guard.mjs";
+test("scheduled post: the lead-in is dropped, the real post is kept; narration-only and could-not runs stay cancelled", () => {
+  const review = "**Cashflow Review**\n\n1. 30 days: activate Mini rental or sale.\n2. 60 days: launch the ads service.";
+  assert.equal(scheduledPostAfterLeadIn("I'll read the current planning source and produce the review.\n\n" + review), review);
+  assert.equal(scheduledPostAfterLeadIn("I'll calculate the days and check the topic history.\n\nDays from 2026-06-25 to 2026-11-18: 146 days\n\nNow let me check the recent topic history to see what's already been done.\n\n**146 días desde que se presentó la demanda.**"),
+    "**146 días desde que se presentó la demanda.**");
+  assert.equal(scheduledPostAfterLeadIn("I'll check the browser and fetch the flight data.\n\n1. Costa Rica results unavailable.\n2. Panama results unavailable."), "1. Costa Rica results unavailable.\n2. Panama results unavailable.");
+  // Only narration: nothing to keep.
+  assert.equal(scheduledPostAfterLeadIn("I'll start the Plaid work. Let me check the project.\n\nLet me check the repository directly:\n\nLet me check the repository state directly. I'll use the Node.js environment"), null);
+  // A run reporting it could not do the work is never posted.
+  assert.equal(scheduledPostAfterLeadIn("I cannot complete this task due to execution environment limitations. The job requires:\n\n1. Local HTTP API calls"), null);
+  assert.equal(scheduledPostAfterLeadIn("Let me try that.\n\nI was unable to reach the site, so there is nothing to report."), null);
+  assert.equal(scheduledPostAfterLeadIn("Let me post it.\n\nThe message tool returned suppressed."), null);
+  // Ordinary reminders are untouched.
+  assert.equal(scheduledPostAfterLeadIn("Reminder: call Sami about the invoice"), null);
+});
+
+test("scheduled post through the real hook: lead-in trimmed and delivered, narration-only still cancelled", () => {
+  const agent = { kind: "cron-direct-v1", jobId: JOB2, agentId: "main", channel: "telegram", to: "-1002683764338" };
+  const ctx = { ...tg, sessionKey: "agent:main:telegram:group:-1002683764338", cronDelivery: agent };
+  const { on, logs } = hooks();
+  const out = on.message_sending({ to: "-1002683764338", content: "I'll read the current planning source and produce the review.\n\n**Cashflow Review**\n\n1. 30 days: activate Mini rental or sale." }, ctx);
+  assert.deepEqual(out, { content: "**Cashflow Review**\n\n1. 30 days: activate Mini rental or sale." });
+  assert.equal(logs.find((l) => l.event === "cron_lead_in_trimmed")?.jobId, JOB2);
+  assert.deepEqual(on.message_sending({ to: "-1002683764338", content: "I'll start the work.\n\nLet me check the repository directly:" }, ctx), { cancel: true, cancelReason: "cron_narration" });
+});
