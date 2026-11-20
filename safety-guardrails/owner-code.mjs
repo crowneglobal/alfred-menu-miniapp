@@ -99,9 +99,10 @@ export const botToken = cfg => {
 const botPeerId = token => String(token ?? '').split(':', 1)[0].match(/^[1-9]\d*$/)?.[0] ?? null;
 async function botCall(fetchImpl, token, method, params) {
   const res = await fetchImpl(`https://api.telegram.org/bot${token}/${method}`, {
-    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(params), redirect: 'error' });
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(params), redirect: 'error', signal: AbortSignal.timeout(10_000) });
   const body = await res.json();
-  return body?.ok === true ? body.result : null;
+  if (body?.ok !== true) throw Error(`TELEGRAM_PIN_API_REJECTED: ${method}: ${String(body?.description ?? 'Telegram returned no success receipt').slice(0, 300)}`);
+  return body.result;
 }
 const readConfigFile = () => { try { return JSON.parse(readFileSync(join(process.env.HOME || '', '.openclaw', 'openclaw.json'), 'utf8')); } catch { return null; } };
 const hashPin = (pin, salt) => scryptSync(String(pin), salt, 32, { N: 16384, r: 8, p: 1 });
@@ -135,7 +136,7 @@ export function createPinStore({ path = PIN_FILE, now = () => Date.now() } = {})
 
 // 11D (Darren 2026-10-28): entering the PIN continues the job by itself. A request that needs the PIN waits for
 // it (up to waitMs) instead of failing and needing a second request.
-export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThis.fetch, now = () => Date.now(), waitMs = 180_000, sleep = ms => new Promise(r => setTimeout(r, ms)), schedule = (fn, ms) => { const timer = setTimeout(fn, ms); timer.unref?.(); return timer; }, state = { pending: new Map(), expecting: new Map(), grants: new Map() } } = {}) {
+export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThis.fetch, now = () => Date.now(), waitMs = 1_000, sleep = ms => new Promise(r => setTimeout(r, ms)), schedule = (fn, ms) => { const timer = setTimeout(fn, ms); timer.unref?.(); return timer; }, state = { pending: new Map(), expecting: new Map(), grants: new Map() } } = {}) {
   const { pending, expecting, grants } = state; // pending: ownerId -> [{ chatId, purpose, expires }]; expecting: ownerId -> setup/verify
   const lastText = state.lastText ?? (state.lastText = new Map()); // chat:topic -> the owner's latest request there (for Resend)
   const retries = state.retries ?? (state.retries = new Map()); // retry id -> { chatId, threadId, owners, text, expires }
@@ -344,7 +345,11 @@ export function createOwnerAuth({ pins = createPinStore(), fetchImpl = globalThi
       if(noticeId)await editCanonical(request,'pending');
       else noticeId=(await botCall(fetchImpl,token,'sendMessage',{chat_id:String(chatId),...threadParam(threadId),disable_web_page_preview:true,
         ...(source?.messageId?{reply_parameters:{message_id:Number(source.messageId)}}:{}),text:statusText(request,'pending'),parse_mode:'HTML',
-        ...waitingReplyMarkup(request)}).catch(()=>null))?.message_id??null;
+        ...waitingReplyMarkup(request)}).catch(error=>{
+          // Keep the pending request recoverable, but never claim an undelivered prompt is waiting.
+          throw Error(`OWNER_PIN_DELIVERY_FAILED: ${error?.message?.startsWith('TELEGRAM_PIN_API_REJECTED:') ? error.message : String(error?.name ?? 'NetworkError')}. Nothing was read.`);
+        }))?.message_id??null;
+      if (!noticeId) throw Error('OWNER_PIN_DELIVERY_FAILED: Telegram returned no message receipt. Nothing was read.');
       request.noticeId=noticeId;
       armCountdown(requestId);
     }

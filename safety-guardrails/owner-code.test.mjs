@@ -175,7 +175,7 @@ test('a rejected canonical setup notice is repaired by the next exact request wi
       return{json:async()=>({ok:true,result})};
     };
     const auth=createOwnerAuth({pins,fetchImpl,now:c.now,waitMs:0});noteSource(auth);
-    await assert.rejects(auth.require({chatId:GROUP,owners:[DARREN],purpose:'repair-me'},cfg),/OWNER_PIN_NOT_SET/);
+    await assert.rejects(auth.require({chatId:GROUP,owners:[DARREN],purpose:'repair-me'},cfg),/OWNER_PIN_DELIVERY_FAILED/);
     await assert.rejects(auth.require({chatId:GROUP,owners:[DARREN],purpose:'repair-me'},cfg),/OWNER_PIN_NOT_SET/);
     const groupAttempts=calls.filter(x=>x.method==='sendMessage'&&String(x.params.chat_id)===GROUP);
     assert.equal(groupAttempts.length,2,'the missing canonical notice is retried once for the exact request');
@@ -654,4 +654,38 @@ test('PIN launch link stays in the source chat when a PIN Mini App is configured
   assert.equal(pinMiniAppShortName(join(dir, 'bad.json')), null);
   assert.equal(pinMiniAppShortName(join(dir, 'missing.json')), null);
   rmSync(dir, { recursive: true, force: true });
+});
+
+test('PIN request returns before the dynamic-tool deadline and preserves secure resumption', async () => {
+  const t = setup();
+  try {
+    t.pins.set(DARREN, '482913');
+    const started = t.c.now();
+    const auth = createOwnerAuth({ pins: t.pins, fetchImpl: fakeBot(t.calls), now: t.c.now, sleep: async ms => t.c.add(ms) });
+    noteSource(auth);
+    await assert.rejects(auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'saved login' }, cfg), /OWNER_PIN_WAITING/);
+    assert.ok(t.c.now() - started < 90_000);
+    assert.equal(t.calls.filter(c => c.method === 'sendMessage').length, 1);
+    const resumed = auth.privateReply(DARREN, '482913');
+    assert.equal(resumed.resume[0].chatId, GROUP);
+    assert.equal(resumed.resume[0].text, 'Find the original website request');
+  } finally { t.done(); }
+});
+
+test('rejected PIN prompt exposes the Telegram reason and can be retried without a false waiting claim', async () => {
+  const t = setup();
+  try {
+    t.pins.set(DARREN, '482913');
+    let reject = true;
+    const normal = fakeBot(t.calls);
+    const fetchImpl = async (url, init) => url.endsWith('/sendMessage') && reject
+      ? { json: async () => ({ ok: false, description: 'Bad Request: message thread not found' }) }
+      : normal(url, init);
+    const auth = createOwnerAuth({ pins: t.pins, fetchImpl, now: t.c.now, sleep: async ms => t.c.add(ms) });
+    noteSource(auth);
+    await assert.rejects(auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'saved login' }, cfg), /OWNER_PIN_DELIVERY_FAILED: TELEGRAM_PIN_API_REJECTED: sendMessage: Bad Request: message thread not found/);
+    reject = false;
+    await assert.rejects(auth.require({ chatId: GROUP, owners: [DARREN], purpose: 'saved login' }, cfg), /OWNER_PIN_WAITING/);
+    assert.equal(t.calls.filter(c => c.method === 'sendMessage').length, 1);
+  } finally { t.done(); }
 });
