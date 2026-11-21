@@ -3,7 +3,27 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { registerCameraButtons } from './camera-buttons.mjs';
+import { registerCameraButtons, camerasAnsweredByBot } from './camera-buttons.mjs';
+
+// Tests never read the live switches file.
+process.env.CAMERA_BUTTONS_SWITCHES_FILE = path.join(os.tmpdir(), 'camera-buttons-no-switches.json');
+
+test('with CAMERA_BUTTONS=bot the handler is not registered (the Alfred bot answers)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'camera-switch-'));
+  const file = path.join(dir, 'switches.json');
+  let registered = 0;
+  const api = { config: {}, registerInteractiveHandler: () => { registered += 1; } };
+  assert.equal(camerasAnsweredByBot(file), false);              // no file: OpenClaw answers
+  fs.writeFileSync(file, JSON.stringify({ CAMERA_BUTTONS: 'off' }));
+  registerCameraButtons(api, { answeredByBot: () => camerasAnsweredByBot(file) });
+  assert.equal(registered, 1);
+  fs.writeFileSync(file, JSON.stringify({ CAMERA_BUTTONS: 'bot' }));
+  registerCameraButtons(api, { answeredByBot: () => camerasAnsweredByBot(file) });
+  assert.equal(registered, 1);
+  fs.writeFileSync(file, '{broken');
+  assert.equal(camerasAnsweredByBot(file), false);              // unreadable: OpenClaw keeps answering
+  fs.rmSync(dir, { recursive: true, force: true });
+});
 
 function setup(event) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'camera-buttons-'));
