@@ -28,6 +28,8 @@ export function registerCameraButtons(api, { fetchImpl = globalThis.fetch, event
   if (answeredByBot()) { api.logger?.info?.('[camera-buttons] CAMERA_BUTTONS=bot: the Alfred bot answers camera taps; not registered'); return; }
   const busy = new Set();
   api.registerInteractiveHandler({ channel: 'telegram', namespace: 'imou', handler: async (ctx) => {
+    // Checked on every tap too: setting the switch stops this handler at once, no gateway reload needed.
+    if (answeredByBot()) return { handled: true };
     const account = ctx.accountId ?? 'default';
     const tg = api.config?.channels?.telegram;
     const token = tg?.accounts?.[account]?.botToken ?? (account === 'default' ? tg?.botToken : null);
