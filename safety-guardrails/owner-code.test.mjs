@@ -689,3 +689,15 @@ test('rejected PIN prompt exposes the Telegram reason and can be retried without
     assert.equal(t.calls.filter(c => c.method === 'sendMessage').length, 1);
   } finally { t.done(); }
 });
+
+
+test('disabled legacy Telegram accounts cannot issue a new PIN challenge from retained contexts',async()=>{
+  let calls=0;const auth={require:async()=>{calls++;return DARREN;}};
+  const request={requester:DARREN,chatId:GROUP,purpose:'scheduled old context'};
+  for(const telegram of [{enabled:false},{enabled:true,accounts:{default:{enabled:false},myalfredai:{enabled:false},alfredlaw:{enabled:false}}}]){
+    await assert.rejects(requireOwnerCode(request,{channels:{telegram}},auth),/legacy Telegram accounts are disabled/);
+  }
+  assert.equal(calls,0);
+  assert.equal(await requireOwnerCode(request,{channels:{telegram:{accounts:{default:{enabled:true},alfredlaw:{enabled:false}}}}},auth),DARREN);
+  assert.equal(calls,1,'an actually enabled legacy account preserves the original owner flow');
+});

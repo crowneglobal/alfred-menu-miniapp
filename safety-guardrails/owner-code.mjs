@@ -496,6 +496,13 @@ export async function candidateOwners(requester, chatId, cfg, { fetchImpl = glob
 }
 
 export async function requireOwnerCode({ requester, chatId, purpose, targetGroupTitle, targetUrl, threadId = null }, cfg, auth = ownerAuth, deps = {}) {
+  // No legacy poller can receive/complete a new challenge after account migration.
+  // Retained scheduled Telegram contexts must not create obsolete PIN prompts.
+  const telegram = cfg?.channels?.telegram;
+  const accounts = Object.values(telegram?.accounts ?? {});
+  if (telegram?.enabled === false || accounts.length && accounts.every(account => account?.enabled === false)) {
+    throw Error('OWNER_PIN_UNAVAILABLE: legacy Telegram accounts are disabled; use the native Alfred PIN verifier.');
+  }
   const owners = await candidateOwners(requester, chatId, cfg, deps);
   return auth.require({ chatId, owners, purpose, targetGroupTitle, targetUrl, threadId }, cfg);
 }
