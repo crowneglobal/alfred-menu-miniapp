@@ -17,13 +17,13 @@ import { DatabaseSync } from "node:sqlite";
 // ============================================================
 
 const HOME = process.env.HOME || "";
-const DIR = join(HOME, ".openclaw", "extensions", "outbound-spam-guard");
+const DIR = join(HOME, "AlfredCode/Alfred-System", "extensions", "outbound-spam-guard");
 const CONFIG_FILE = join(DIR, "config.json");
 
 // 2026-11-13 (DRO "23g do it"): the guard's records live outside its program folder. The gateway treats every
 // file in a plugin folder as program source, so a reload that read this folder while the guard appended to its
 // 105 MB log failed with "Plugin source changed while preparing its reload" and raised a false "guards did not
-// load" alarm. Records now live in ~/.openclaw/state/outbound-spam-guard.
+// load" alarm. Records now live in ~/AlfredCode/Alfred-System/state/outbound-spam-guard.
 //
 // The move happens once, only in a gateway process that has just started: at that moment no older copy of this
 // code is still writing the old files. Every other process (a one-off openclaw command, a hot reload, a script)
@@ -61,7 +61,7 @@ export function migrateGuardData(fromDir, toDir, names = GUARD_DATA_FILES) {
 export function resolveGuardDataDir({ programDir = DIR, home = HOME, env = process.env, freshGateway = isFreshGatewayProcess() } = {}) {
   if (env.SPAM_GUARD_DATA_DIR) return env.SPAM_GUARD_DATA_DIR;
   if (env.NODE_TEST_CONTEXT) return programDir;
-  const dataDir = join(home, ".openclaw", "state", "outbound-spam-guard");
+  const dataDir = join(home, "AlfredCode/Alfred-System", "state", "outbound-spam-guard");
   if (existsSync(join(dataDir, MIGRATED_MARKER))) return dataDir;
   return freshGateway && migrateGuardData(programDir, dataDir) ? dataDir : programDir;
 }
@@ -1478,7 +1478,7 @@ const CRON_DEDUP_CADENCE_RATIO = 0.8;
 // (edit a cron) is rare and a stale cadence at most defers one dedup decision.
 const cronCadenceCache = new Map();
 const CRON_CADENCE_TTL_MS = 60 * 1000;
-const STATE_DB = join(HOME, ".openclaw", "state", "openclaw.sqlite");
+const STATE_DB = join(HOME, "AlfredCode/Alfred-System", "state", "openclaw.sqlite");
 let cronCadenceDb = null;
 let cronCadenceDbFailed = false;
 function openCadenceDb() {
@@ -2149,7 +2149,7 @@ export function stripBareTelegramIds(content) {
 // and its ticket resolver live in the coding bridge (hyperlinks.mjs, subject-links.mjs, render-rules rule 10) and are
 // loaded from its live copy; until that copy exists (or if it fails to load) nothing is rewritten. Loading is retried
 // at most every 30 s so a guard reloaded before the bridge copy was refreshed still picks it up.
-const BRIDGE_LIVE = join(HOME, ".openclaw", "live", "alfred-coding-bridge");
+const BRIDGE_LIVE = join(HOME, "AlfredCode/Alfred-System", "live", "alfred-coding-bridge");
 let hyperlinkMod = null, subjectLinks = null, hyperlinkLoading = null, hyperlinkTriedAt = 0;
 export function loadHyperlinks() {
   if (hyperlinkMod) return Promise.resolve(hyperlinkMod);

@@ -1,5 +1,5 @@
 // The one definition of Alfred's interim status line ("Working on it: …, ~5 min."): a promise of work, not a result or a
-// question. The alfred-coding-bridge owns it; ~/.openclaw/extensions/safety-guardrails/interim-status.mjs is a verbatim
+// question. The alfred-coding-bridge owns it; ~/AlfredCode/Alfred-System/extensions/safety-guardrails/interim-status.mjs is a verbatim
 // copy (that extension may not import another plugin's files). Both test suites check the copies are identical and run
 // INTERIM_VECTORS. Change it here, then copy the file there.
 //

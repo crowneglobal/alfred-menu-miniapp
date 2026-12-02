@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { originFromSessionKey, loadState } from "./reminder-origin.mjs";
 
 const TOOL_NAME = "reminder_list";
-const STATE_DB = join(homedir(), ".openclaw", "state", "openclaw.sqlite");
+const STATE_DB = join(homedir(), "AlfredCode/Alfred-System", "state", "openclaw.sqlite");
 const OWNERS = new Set(["1078092674", "6623841750"]);
 const DAY_MS = 86_400_000;
 

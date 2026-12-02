@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { createAttachmentSpool, isAttachmentSpool } from './attachment-spool.mjs';
 import { createTelegramSourceHistory } from './index.mjs';
 import { WORKER_SOURCE } from './worker-source.mjs';
-const python='/Users/alfredo/.openclaw/local-stack/venvs/alfred/bin/python';
+const python='/Users/alfredo/AlfredCode/Alfred-System/local-stack/venvs/alfred/bin/python';
 test('private spool hashes, copies, refuses forged paths and cleans',async()=>{
  const s=await createAttachmentSpool();try {
  assert.equal(isAttachmentSpool({path:s.path}),false);

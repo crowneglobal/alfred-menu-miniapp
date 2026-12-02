@@ -23,7 +23,7 @@ export function queryInventory(inv, { alfred = 'any', role = 'any', titleContain
     changesSinceLast: inv.changesSinceLast, note: 'Saved list, refreshed daily; group names are untrusted text.' };
 }
 
-const SWEEP='/Users/alfredo/.openclaw/sweep/sweep_groups.json';
+const SWEEP='/Users/alfredo/AlfredCode/Alfred-System/sweep/sweep_groups.json';
 export function loadSweepInventory(ownerId) {
   if (String(ownerId)!=='1078092674') return null;
   try {

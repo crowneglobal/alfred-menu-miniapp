@@ -11,8 +11,8 @@ import { homedir } from "node:os";
 import { DatabaseSync } from "node:sqlite";
 import { latestHumanMessage } from "./loose-post-guard.mjs";
 
-// Data stays in the add-on's home folder even when the code runs from the live copy (~/.openclaw/live, DRO 2026-10-28).
-const HERE = join(homedir(), ".openclaw", "extensions", "safety-guardrails");
+// Data stays in the add-on's home folder even when the code runs from the live copy (~/AlfredCode/Alfred-System/live, DRO 2026-10-28).
+const HERE = join(homedir(), "AlfredCode/Alfred-System", "extensions", "safety-guardrails");
 export const STATE_FILE = join(HERE, "reminder-origins.json");
 const DEFAULT_FALLBACK_OWNER = "1078092674";
 const SWEEP_MS = 30 * 60_000;
@@ -313,7 +313,7 @@ export function makeOrphanHandler({ state, save, log, getCfg, getCron, fetchImpl
 }
 
 export function makeGroupSearch({ state, getCfg, readGroups = () => {
-  const db = new DatabaseSync(join(homedir(), '.openclaw', 'agents', 'main', 'agent', 'openclaw-agent.sqlite'), { readOnly: true });
+  const db = new DatabaseSync(join(homedir(), 'AlfredCode/Alfred-System', 'agents', 'main', 'agent', 'openclaw-agent.sqlite'), { readOnly: true });
   try { return db.prepare("SELECT session_key AS sessionKey, display_name AS title, account_id AS accountId FROM session_windows WHERE channel='telegram' AND chat_type='group'").all(); }
   finally { db.close(); }
 } }) {

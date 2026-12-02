@@ -25,7 +25,7 @@ body{display:grid;grid-template-columns:minmax(0,1fr);place-items:center;min-hei
 </script></body></html>`;
 
 const configFile = () => {
-  try { return JSON.parse(readFileSync(join(process.env.HOME || '', '.openclaw', 'openclaw.json'), 'utf8')); }
+  try { return JSON.parse(readFileSync(join(process.env.HOME || '', 'AlfredCode/Alfred-System', 'openclaw.json'), 'utf8')); }
   catch { return null; }
 };
 

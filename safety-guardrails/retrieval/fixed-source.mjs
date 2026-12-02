@@ -3,7 +3,7 @@ import { createAttachmentSpool } from './attachment-spool.mjs';
 import { spawn } from 'node:child_process';
 
 const BOT = 1675873115;
-const PYTHON = '/Users/alfredo/.openclaw/local-stack/venvs/alfred/bin/python';
+const PYTHON = '/Users/alfredo/AlfredCode/Alfred-System/local-stack/venvs/alfred/bin/python';
 function sourceError(code) { const e = new Error(code); e.code = code; return e; }
 function scopePayload(scope) {
   if (scope?.botUserId !== BOT) throw sourceError('UNSUPPORTED_BOT_ACCOUNT');

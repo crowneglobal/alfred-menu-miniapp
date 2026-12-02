@@ -7,8 +7,8 @@ import { WORKER_SOURCE } from './groups-worker.mjs';
 // I3: a saved, daily-refreshed list of the groups each owner's Telegram account is in.
 export const OWNERS = ['1078092674', '6623841750']; // Darren, Fio
 export const BOT_USER_ID = 1675873115;
-export const INVENTORY_DIR = join(process.env.HOME || '', '.openclaw', 'extensions', 'safety-guardrails', 'group-inventory');
-const PYTHON = '/Users/alfredo/.openclaw/local-stack/venvs/alfred/bin/python';
+export const INVENTORY_DIR = join(process.env.HOME || '', 'AlfredCode/Alfred-System', 'extensions', 'safety-guardrails', 'group-inventory');
+const PYTHON = '/Users/alfredo/AlfredCode/Alfred-System/local-stack/venvs/alfred/bin/python';
 
 function sourceError(code) { const e = new Error(code); e.code = code; return e; }
 
@@ -111,7 +111,7 @@ export async function ownerRoleIn(ownerId, groupId, opts = {}) {
 
 // CLI (daily job): node group-inventory.mjs refresh [ownerId ...]. Prints counts only.
 async function runInventoryCLI() {
-  const cfg = readJson(join(process.env.HOME || '', '.openclaw', 'openclaw.json'));
+  const cfg = readJson(join(process.env.HOME || '', 'AlfredCode/Alfred-System', 'openclaw.json'));
   const owners = process.argv.slice(3).length ? process.argv.slice(3) : OWNERS;
   let failed = false;
   for (const ownerId of owners) {

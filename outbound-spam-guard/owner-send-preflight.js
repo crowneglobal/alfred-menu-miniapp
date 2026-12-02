@@ -29,7 +29,7 @@ import { join } from "node:path";
 // still pinned; folding threadId into the destination instead would make the two
 // stages compute different digests for the same authorized send.
 
-const directory = join(process.env.HOME || "", ".openclaw/extensions/outbound-spam-guard/owner-send-preflight");
+const directory = join(process.env.HOME || "", "AlfredCode/Alfred-System/extensions/outbound-spam-guard/owner-send-preflight");
 // A solicited reply lands seconds after before_tool_call. A short TTL keeps a
 // never-delivered receipt from authorizing a late, unrelated same-text send.
 const TTL_MS = 5 * 60 * 1000;

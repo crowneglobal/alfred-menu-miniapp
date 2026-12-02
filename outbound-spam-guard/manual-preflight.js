@@ -8,7 +8,7 @@ import { normalizeCronDestination } from './cron-provenance.js';
 
 // One immutable preflight admission per trusted tool call. Disk-backed because
 // native tool hooks and Gateway transport may live in different workers.
-const directory = join(process.env.HOME || '', '.openclaw/extensions/outbound-spam-guard/manual-preflight');
+const directory = join(process.env.HOME || '', 'AlfredCode/Alfred-System/extensions/outbound-spam-guard/manual-preflight');
 const hash = value => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 const optionalId = value => value == null || value === '' ? null : String(value);
 function identity(sessionKey, toolCallId) {

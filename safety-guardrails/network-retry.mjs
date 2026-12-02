@@ -15,7 +15,7 @@ import { homedir } from "node:os";
 export const STOCK_NOTICE = /^I couldn['’]t confirm the reply reached Telegram\./;
 const NETWORK_ERROR = /Network request for '[^']+' failed|ETIMEDOUT|ECONNRESET|ECONNREFUSED|ENOTFOUND|EAI_AGAIN|ENETUNREACH|EHOSTUNREACH|socket hang up|fetch failed|timed out|timeout/i;
 const OPENCLAW_BIN = "/opt/homebrew/bin/openclaw";
-const DEFAULT_FILE = join(homedir(), ".openclaw/state/safety-guardrails/network-retry.json");
+const DEFAULT_FILE = join(homedir(), "AlfredCode/Alfred-System/state/safety-guardrails/network-retry.json");
 const TIMER = Symbol.for("alfred.safety-guardrails.network-retry.timer");
 
 const present = (v) => v != null && String(v).trim() !== "";

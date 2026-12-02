@@ -3,7 +3,7 @@ import { join } from 'path';
 import { homedir } from 'os';
 import { createWatchdog } from './core.js';
 
-const LEDGER = join(homedir(), '.openclaw', 'alfred-coding-bridge', 'tasks.json');
+const LEDGER = join(homedir(), 'AlfredCode/Alfred-System', 'alfred-coding-bridge', 'tasks.json');
 // Exact origin first. A swipe-started ticket (anchoredBySwipe/bugSwipe) is keyed to the quoted
 // comment, not the owner's swipe, so it is matched by place, owner and creation after the swipe.
 function ticketFor(p) {

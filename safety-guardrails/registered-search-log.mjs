@@ -5,7 +5,7 @@ import { join } from 'node:path';
 // and Alfred tells Darren about it in his private chat (1D3c).
 export const OWNERS = new Set(['1078092674', '6623841750']);
 export const DARREN_CHAT_ID = '1078092674';
-export const LOG_PATH = join(process.env.HOME || '', '.openclaw', 'extensions', 'safety-guardrails', 'registered-search-log.jsonl');
+export const LOG_PATH = join(process.env.HOME || '', 'AlfredCode/Alfred-System', 'extensions', 'safety-guardrails', 'registered-search-log.jsonl');
 
 export function logRegisteredUse({ senderId, chatId, threadId, tool, action, query, url }, { path = process.env.SAFETY_REGISTERED_SEARCH_LOG || LOG_PATH, now = () => new Date().toISOString() } = {}) {
   if (OWNERS.has(String(senderId))) return null;

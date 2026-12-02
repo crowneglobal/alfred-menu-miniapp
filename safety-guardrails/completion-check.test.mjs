@@ -120,7 +120,7 @@ test('the interim definition is the bridge\'s, verbatim, and its shared vectors 
     const h = harness();
     assert.equal(h.finalize(text)?.retry?.idempotencyKey === 'alfred-hollow-promise-v1', interim, text);
   }
-  const bridge = await readFile('/Users/alfredo/.openclaw/workspace/projects/alfred-coding-bridge/interim-status.mjs', 'utf8').catch(() => null);
+  const bridge = await readFile('/Users/alfredo/AlfredCode/LLM-Tools/projects/alfred-coding-bridge/interim-status.mjs', 'utf8').catch(() => null);
   if (bridge !== null) assert.equal(await readFile(new URL('./interim-status.mjs', import.meta.url), 'utf8'), bridge);
 });
 

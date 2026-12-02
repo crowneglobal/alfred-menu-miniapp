@@ -147,7 +147,7 @@ export function rulesGate(decideFn, loadFailed, payload) {
 }
 
 const HOME = process.env.HOME || "";
-const DIR = join(HOME, ".openclaw", "extensions", "send-fallback");
+const DIR = join(HOME, "AlfredCode/Alfred-System", "extensions", "send-fallback");
 const CONFIG_FILE = join(DIR, "config.json");
 const LOG_FILE = join(DIR, "fallback-log.jsonl");
 

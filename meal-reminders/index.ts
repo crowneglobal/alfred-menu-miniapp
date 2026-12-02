@@ -18,9 +18,9 @@ import path from 'node:path';
 // Smart reminder buttons (#1A, 2026-11-16): move the next reminder, mark done, rate it.
 const smart=createSmartReminderActions({lookup:lookupReminderMessage,rpc:requestCodeReminderRpc,readRecord,renderRecord,formatDetails:formatReminderCardDetails,
  resolveBot:accountId=>{const a=resolveTelegramAccount({cfg:getRuntimeConfig(),accountId});return a.enabled&&a.accountId===accountId?botIdFromToken(a.token):undefined;},
- tapLog:path.join(os.homedir(),'.openclaw','state','smart-reminders','taps.jsonl')});
+ tapLog:path.join(os.homedir(),'AlfredCode/Alfred-System','state','smart-reminders','taps.jsonl')});
 const smartBot=accountId=>{const a=resolveTelegramAccount({cfg:getRuntimeConfig(),accountId});return a.enabled&&a.accountId===accountId?botIdFromToken(a.token):undefined;};
-const smartState=path.join(os.homedir(),'.openclaw','state','smart-reminders');
+const smartState=path.join(os.homedir(),'AlfredCode/Alfred-System','state','smart-reminders');
 const SMART_ALLOWED=/^(This (?:button|older card|reminder|is an older)|The (?:saved reminder|reminder changed)|Unsupported reminder action)/;
 async function smartHandle(ctx,api,action) {
  const arg=ctx.callback.payload;

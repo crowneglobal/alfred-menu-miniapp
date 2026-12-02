@@ -3,7 +3,7 @@ import { normalizeCronDestination } from './cron-provenance.js';
 
 export const STRATEGY_JOB = 'c7a442ed-e37a-449e-8e14-e47bf5170bba';
 export const STRATEGY_SESSION = `agent:main:cron:${STRATEGY_JOB}:trigger`;
-export const STRATEGY_MEDIA = '/Users/alfredo/.openclaw/workspace/strategy-daily.jpg';
+export const STRATEGY_MEDIA = '/Users/alfredo/AlfredCode/LLM-Tools/strategy-daily.jpg';
 
 // Authority is supplied by the host's revocable scope, never by tool arguments.
 // Arguments only narrow that authority to the one reviewed image operation.

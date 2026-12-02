@@ -3,11 +3,11 @@ import { readFileSync, writeFileSync, existsSync, appendFileSync, mkdirSync } fr
 import { join } from "path";
 import { execSync } from "child_process";
 
-const WORKSPACE = join(process.env.HOME || "", ".openclaw", "workspace");
+const WORKSPACE = join(process.env.HOME || "", "AlfredCode/Alfred-System", "workspace");
 const TOOLS_MD = join(WORKSPACE, "TOOLS.md");
 const RULES_GROUP = "telegram:-1003547617051:1"; // Alfred Rules Manners Writing Etiquette, topic 1
 const RULES_LOG = join(WORKSPACE, "memory", "rules-log.md");
-const DATA_DIR = join(process.env.HOME || "", ".openclaw", "extensions", "rules-enforcer", "data");
+const DATA_DIR = join(process.env.HOME || "", "AlfredCode/Alfred-System", "extensions", "rules-enforcer", "data");
 const MENTION_TRACKER_FILE = join(DATA_DIR, "mention-tracker.json");
 const SENDER_MAP_FILE = join(DATA_DIR, "sender-map.json");
 

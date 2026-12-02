@@ -10,7 +10,7 @@ import { fileURLToPath } from 'node:url';
 // Only a salted scrypt hash is stored. Reset is possible only from Terminal on the Mac mini.
 export const ANONYMOUS_ADMIN_ID = '1087968824';
 export const OWNER_NAMES = new Map([['1078092674', 'Darren'], ['6623841750', 'Fio']]);
-export const PIN_FILE = join(process.env.HOME || '', '.openclaw', 'extensions', 'safety-guardrails', 'owner-pins.json');
+export const PIN_FILE = join(process.env.HOME || '', 'AlfredCode/Alfred-System', 'extensions', 'safety-guardrails', 'owner-pins.json');
 // A pending PIN form stays available for 12 hours. This does not widen the
 // separate authorization grant, which remains 60 minutes and sliding.
 const PENDING_TTL_MS = 12 * 60 * 60_000, GRANT_TTL_MS = 60 * 60_000, PROMPT_GAP_MS = 3 * 60_000, MAX_FAILURES = 5, LOCK_MS = 15 * 60_000;
@@ -21,7 +21,7 @@ const PIN_START_PREFIX = 'pin_';
 // only through a direct Mini App link (t.me/<bot>/<short name>?startapp=…). The short name comes from config.json
 // `pinMiniAppShortName` and must be a BotFather Mini App whose URL is PIN_APP_URL. Unset = the private /start route.
 // Read from the editable add-on folder (like PIN_FILE and the guard config), not the live copy, which ships without it.
-const GUARD_CONFIG = join(process.env.HOME || '', '.openclaw', 'extensions', 'safety-guardrails', 'config.json');
+const GUARD_CONFIG = join(process.env.HOME || '', 'AlfredCode/Alfred-System', 'extensions', 'safety-guardrails', 'config.json');
 export const pinMiniAppShortName = (file = process.env.SAFETY_GUARD_CONFIG || GUARD_CONFIG) => {
   try { const name = JSON.parse(readFileSync(file, 'utf8')).pinMiniAppShortName; return /^[A-Za-z0-9_]{3,30}$/.test(String(name ?? '')) ? String(name) : null; }
   catch { return null; }
@@ -104,7 +104,7 @@ async function botCall(fetchImpl, token, method, params) {
   if (body?.ok !== true) throw Error(`TELEGRAM_PIN_API_REJECTED: ${method}: ${String(body?.description ?? 'Telegram returned no success receipt').slice(0, 300)}`);
   return body.result;
 }
-const readConfigFile = () => { try { return JSON.parse(readFileSync(join(process.env.HOME || '', '.openclaw', 'openclaw.json'), 'utf8')); } catch { return null; } };
+const readConfigFile = () => { try { return JSON.parse(readFileSync(join(process.env.HOME || '', 'AlfredCode/Alfred-System', 'openclaw.json'), 'utf8')); } catch { return null; } };
 const hashPin = (pin, salt) => scryptSync(String(pin), salt, 32, { N: 16384, r: 8, p: 1 });
 
 export function createPinStore({ path = PIN_FILE, now = () => Date.now() } = {}) {

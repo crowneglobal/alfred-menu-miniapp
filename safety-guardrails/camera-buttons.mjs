@@ -6,13 +6,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const BRIDGE = path.join(os.homedir(), '.openclaw', 'workspace', 'projects', 'imou-tg-bridge');
+const BRIDGE = path.join(os.homedir(), 'AlfredCode/Alfred-System', 'workspace', 'projects', 'imou-tg-bridge');
 const EVENTS = path.join(BRIDGE, 'events');
 const KNOWN = path.join(BRIDGE, 'known-vehicles.json');
 // OpenClaw removal, step 5 (2026-11-21): when the live bot's switch CAMERA_BUTTONS is "bot", the Alfred
 // bot answers these taps (services/camera_buttons.py) and this handler is not registered, so a tap is
 // never answered twice. Way back: remove the switch, restart the bot and reload the gateway.
-const SWITCHES = path.join(os.homedir(), '.openclaw', 'local-stack', 'state', 'alfred-wolk-switches.json');
+const SWITCHES = path.join(os.homedir(), 'AlfredCode/Alfred-System', 'local-stack', 'state', 'alfred-wolk-switches.json');
 
 export function camerasAnsweredByBot(file = process.env.CAMERA_BUTTONS_SWITCHES_FILE || SWITCHES) {
   try { return JSON.parse(fs.readFileSync(file, 'utf8'))?.CAMERA_BUTTONS === 'bot'; } catch { return false; }

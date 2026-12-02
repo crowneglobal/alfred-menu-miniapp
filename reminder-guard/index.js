@@ -5,7 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { decide } from './core.js';
 
 const LOG = join(import.meta.dirname, 'reminder-receipts.jsonl');
-const DB = join(homedir(), '.openclaw', 'state', 'openclaw.sqlite');
+const DB = join(homedir(), 'AlfredCode/Alfred-System', 'state', 'openclaw.sqlite');
 const log = obj => { try { appendFileSync(LOG, JSON.stringify({ t: new Date().toISOString(), ...obj }) + '\n'); } catch {} };
 
 function lookup(jobId) {

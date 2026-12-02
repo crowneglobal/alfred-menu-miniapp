@@ -17,7 +17,7 @@ import {
 const SENTINEL = String.fromCharCode(0x2060, 0x200b, 0x200c, 0x2060);
 import * as rules from "./rules.js";
 
-const DIR = join(process.env.HOME || "", ".openclaw", "extensions", "outbound-spam-guard");
+const DIR = join(process.env.HOME || "", "AlfredCode/Alfred-System", "extensions", "outbound-spam-guard");
 
 // ---- item a: team_mention allow deleted --------------------------------------
 test("a: isTeamMention export is gone", () => {

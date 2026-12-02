@@ -8,7 +8,7 @@ import { join } from "node:path";
 import { homedir } from "node:os";
 import { runFixedSource } from "./retrieval/fixed-source.mjs";
 
-const STATE_DB = join(homedir(), ".openclaw", "state", "openclaw.sqlite");
+const STATE_DB = join(homedir(), "AlfredCode/Alfred-System", "state", "openclaw.sqlite");
 const BOT_USER_ID = "1675873115";
 const HISTORY_OWNERS = new Set(["1078092674", "6623841750"]); // the history reader serves only these accounts
 const DAY_MS = 86_400_000;

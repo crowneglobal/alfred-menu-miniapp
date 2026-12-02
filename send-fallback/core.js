@@ -257,7 +257,7 @@ export function countTurnSends(entries, sourceChatId) {
 }
 
 // Resolve a workspace dir to its Claude CLI project-dir slug
-// ("/Users/alfredo/.openclaw/workspace" -> "-Users-alfredo--openclaw-workspace").
+// ("/Users/alfredo/AlfredCode/LLM-Tools" -> "-Users-alfredo--openclaw-workspace").
 export function projectSlug(workspaceDir) {
   if (!workspaceDir || typeof workspaceDir !== "string") return "";
   return workspaceDir.replace(/[/.]/g, "-");

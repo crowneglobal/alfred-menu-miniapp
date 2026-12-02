@@ -30,7 +30,7 @@ export function register(api: PluginAPI) {
     const today = new Date();
     const dateStr = today.toISOString().split("T")[0];
     const yesterday = new Date(today.getTime() - 86400000).toISOString().split("T")[0];
-    const workspace = join(process.env.HOME || "", ".openclaw", "workspace");
+    const workspace = join(process.env.HOME || "", "AlfredCode/Alfred-System", "workspace");
 
     // --- Daily memory (today + yesterday, 4000 chars each) ---
     let memoryContext = "";

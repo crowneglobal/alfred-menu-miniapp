@@ -115,7 +115,7 @@ eq("advice answer still relays", shouldRelay({ trigger: "user", sourceSends: 0, 
 eq("guard off -> meta relays", shouldRelay({ trigger: "user", sourceSends: 0, otherChannelActions: 0, text: "I'll stay quiet.", guardMetaText: false }).relay, true);
 
 console.log("== projectSlug ==");
-eq("workspace slug", projectSlug("/Users/alfredo/.openclaw/workspace"), "-Users-alfredo--openclaw-workspace");
+eq("workspace slug", projectSlug("/Users/alfredo/AlfredCode/LLM-Tools"), "-Users-alfredo--openclaw-workspace");
 eq("empty", projectSlug(""), "");
 
 console.log("== countTurnSends (transcript scan) ==");

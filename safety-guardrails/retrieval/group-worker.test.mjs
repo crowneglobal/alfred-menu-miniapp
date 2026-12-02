@@ -1,7 +1,7 @@
 import test from 'node:test';
 import {execFileSync} from 'node:child_process';
 import {WORKER_SOURCE} from './worker-source.mjs';
-test('worker all-topic inventory and pre-download author gate',()=>{execFileSync('/Users/alfredo/.openclaw/local-stack/venvs/alfred/bin/python',['-c',WORKER_SOURCE+`
+test('worker all-topic inventory and pre-download author gate',()=>{execFileSync('/Users/alfredo/AlfredCode/Alfred-System/local-stack/venvs/alfred/bin/python',['-c',WORKER_SOURCE+`
 from telethon import types
 from types import SimpleNamespace as N
 from datetime import datetime, timezone

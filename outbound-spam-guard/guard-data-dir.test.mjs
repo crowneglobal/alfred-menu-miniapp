@@ -8,13 +8,13 @@ import { migrateGuardData, resolveGuardDataDir, isFreshGatewayProcess, GUARD_DAT
 const GATEWAY = ["/opt/homebrew/opt/node/bin/node", "/opt/homebrew/lib/node_modules/openclaw/dist/index.js", "gateway", "--port", "1"];
 function fixture() {
   const home = mkdtempSync(join(tmpdir(), "guard-data-"));
-  const program = join(home, ".openclaw", "extensions", "outbound-spam-guard");
+  const program = join(home, "AlfredCode/Alfred-System", "extensions", "outbound-spam-guard");
   mkdirSync(program, { recursive: true });
   writeFileSync(join(program, "guard-log.jsonl"), "{\"t\":1}\n");
   writeFileSync(join(program, "addressed.json"), "{\"a\":1}");
   writeFileSync(join(program, "config.json"), "{}");
   writeFileSync(join(program, "rules.js"), "// program");
-  return { home, program, data: join(home, ".openclaw", "state", "outbound-spam-guard") };
+  return { home, program, data: join(home, "AlfredCode/Alfred-System", "state", "outbound-spam-guard") };
 }
 
 test("only a gateway process that has just started counts as fresh", () => {
@@ -28,7 +28,7 @@ test("a one-off command leaves the records where the running gateway writes them
   const { home, program } = fixture();
   assert.equal(resolveGuardDataDir({ programDir: program, home, env: {}, freshGateway: false }), program);
   assert.equal(readFileSync(join(program, "addressed.json"), "utf8"), "{\"a\":1}");
-  assert.equal(existsSync(join(home, ".openclaw", "state")), false);
+  assert.equal(existsSync(join(home, "AlfredCode/Alfred-System", "state")), false);
 });
 
 test("a fresh gateway moves the records out, keeps program files, and everyone follows the marker after", () => {

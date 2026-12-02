@@ -25,7 +25,7 @@ export function cleanSubjectSuffix(text,source,ledger) {
    (t.reference===match[1]||match[1].startsWith('T')&&t.subjectId===100000+Number(match[1].slice(1))));
  return valid?text:text.slice(0,match.index).trimEnd();
 }
-export function registerSubjectReplyPolicy(api,{readLedger=()=>JSON.parse(readFileSync(join(homedir(),'.openclaw','alfred-coding-bridge','tasks.json'),'utf8')),log=()=>{}}={}) {
+export function registerSubjectReplyPolicy(api,{readLedger=()=>JSON.parse(readFileSync(join(homedir(),'AlfredCode/Alfred-System','alfred-coding-bridge','tasks.json'),'utf8')),log=()=>{}}={}) {
  const runs=new Map();
  const find=(event,ctx)=>{
   const runId=event?.runId??ctx?.runId,source=runId&&runs.get(runId);

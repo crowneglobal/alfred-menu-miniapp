@@ -7,7 +7,7 @@ import { join } from "node:path";
 import { hyperlinkOutbound, loadHyperlinks } from "./rules.js";
 
 const MSG = "https://t.me/c/4383395852/3268/6182";
-const live = join(process.env.HOME || "", ".openclaw", "live", "alfred-coding-bridge", "hyperlinks.mjs");
+const live = join(process.env.HOME || "", "AlfredCode/Alfred-System", "live", "alfred-coding-bridge", "hyperlinks.mjs");
 
 test("416A: a bare Telegram link in a reply becomes a word; labeled links stay", async () => {
   const mod = await loadHyperlinks();

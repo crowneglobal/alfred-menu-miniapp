@@ -47,7 +47,7 @@ import("../outbound-spam-guard/rules.js")
   .then((m) => { if (typeof m.isAutomationSession === "function") isAutomationSession = m.isAutomationSession; })
   .catch(() => { /* sibling unavailable: parrot stays fully enforced */ });
 
-const PLUGIN_DIR = join(process.env.HOME || "", ".openclaw", "extensions", "safety-guardrails");
+const PLUGIN_DIR = join(process.env.HOME || "", "AlfredCode/Alfred-System", "extensions", "safety-guardrails");
 const GUARD_CONFIG_FILE = join(PLUGIN_DIR, "config.json");
 const GUARD_LOG_FILE = join(PLUGIN_DIR, "guardrails-log.jsonl");
 
@@ -315,7 +315,7 @@ export function register(api) {
     const today = new Date();
     const dateStr = today.toISOString().split("T")[0];
     const yesterday = new Date(today.getTime() - 86400000).toISOString().split("T")[0];
-    const workspace = join(process.env.HOME || "", ".openclaw", "workspace");
+    const workspace = join(process.env.HOME || "", "AlfredCode/Alfred-System", "workspace");
 
     // --- Daily memory (today + yesterday, 4000 chars each) ---
     let memoryContext = "";

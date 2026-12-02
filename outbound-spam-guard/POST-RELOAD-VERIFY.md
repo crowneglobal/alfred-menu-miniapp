@@ -5,7 +5,7 @@ Window stores migrated to canonical keys (backups `*.bak-migrate-20260728-1934`)
 Gateway restarted to load rules.js. This is the ordered report Sami asked for.
 
 Target topic: telegram group -1003547617051, threadId 81. Sami msg to reply to = 2591.
-Sami (@hintxorg) id 6499856968. Guard log: ~/.openclaw/extensions/outbound-spam-guard/guard-log.jsonl
+Sami (@hintxorg) id 6499856968. Guard log: ~/AlfredCode/Alfred-System/extensions/outbound-spam-guard/guard-log.jsonl
 Gateway log: /tmp/openclaw/openclaw-<today>.log
 
 ## Steps (in Sami's order)
