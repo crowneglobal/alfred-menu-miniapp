@@ -24,7 +24,7 @@ test('compact selector fits mobile widths and enlarged transparent target respon
  const box=await page.locator('button').boundingBox();await page.mouse.click(box.x+box.width/2,box.y-6);
  assert.equal(await page.locator('button').getAttribute('data-clicked'),'yes');
  await page.setViewportSize({width:390,height:844});
- await page.screenshot({path:'/Users/alfredo/.openclaw/workspace/evidence/banking-tasks-proposal/refined-switch-fixture.png'});
+ await page.screenshot({path:'/Users/alfredo/AlfredCode/LLM-Tools/evidence/banking-tasks-proposal/refined-switch-fixture.png'});
  console.log(JSON.stringify(measurements));
  } finally {await browser.close()}
 });

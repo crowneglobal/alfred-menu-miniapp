@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('/opt/homebrew/lib/node_modules/openclaw/node_modules/playwright-core');
 const root = path.resolve(__dirname, '..');
-const evidence = process.env.EVIDENCE_DIR || '/Users/alfredo/.openclaw/workspace/evidence/overnight-1A/tasks-shared-views';
+const evidence = process.env.EVIDENCE_DIR || '/Users/alfredo/AlfredCode/LLM-Tools/evidence/overnight-1A/tasks-shared-views';
 const sdk = `window.Telegram={WebApp:{initData:'fixture',initDataUnsafe:{user:{id:1078092674,first_name:'Darren',username:'dro238'}},viewportHeight:844,viewportStableHeight:844,colorScheme:'light',themeParams:{},isFullscreen:false,safeAreaInset:{},contentSafeAreaInset:{},ready(){},expand(){},requestFullscreen(){},isVersionAtLeast(){return true},setHeaderColor(){},setBackgroundColor(){},onEvent(){},BackButton:{onClick(){},show(){},hide(){}}}};`;
 const dateKey = date => [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
 async function fixture(width = 1200, legacyMarkup = false) {
@@ -368,7 +368,7 @@ test('Comment failures preserve drafts, never invent history, reuse retry IDs, a
 test('Minimal board and conversation remain usable on desktop and mobile', { timeout: 20000 }, async () => {
   const { browser, page, state } = await fixture(1400);
   try {
-    const output = process.env.SIMPLIFY_EVIDENCE || '/Users/alfredo/.openclaw/workspace/evidence/tasks-3-simplify'; fs.mkdirSync(output, { recursive: true });
+    const output = process.env.SIMPLIFY_EVIDENCE || '/Users/alfredo/AlfredCode/LLM-Tools/evidence/tasks-3-simplify'; fs.mkdirSync(output, { recursive: true });
     assert.equal(await page.locator('.module-switch-word').textContent(), 'Alfred');
     await page.locator('#module-switch-toggle').click();
     assert.equal(await page.locator('.module-switch-word').textContent(), 'Alfred Bank');
@@ -461,7 +461,7 @@ test('Visible priority buttons persist numeric values, reject failures and seria
       await page.setViewportSize({ width, height: 844 });
       assert.ok(await page.locator('.detail-quick-properties').evaluate(el => el.scrollWidth <= el.clientWidth));
       for (const selector of ['#detail-status-select', '#detail-priority-pills', '#detail-more']) assert.ok(await page.locator(selector).evaluate(el => { const r = el.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth; }));
-      await page.screenshot({ path: '/Users/alfredo/.openclaw/workspace/evidence/tasks-3-simplify/priority-' + width + '.png', animations: 'disabled' });
+      await page.screenshot({ path: '/Users/alfredo/AlfredCode/LLM-Tools/evidence/tasks-3-simplify/priority-' + width + '.png', animations: 'disabled' });
     }
     assert.deepEqual(state.errors, []);
   } finally { await browser.close(); }

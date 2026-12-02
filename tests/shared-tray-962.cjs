@@ -4,7 +4,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const root = path.join(__dirname, '..');
-const bankingRoot = process.env.BANKING_ROOT || '/Users/alfredo/.openclaw/local-stack/apps/banking';
+const bankingRoot = process.env.BANKING_ROOT || '/Users/alfredo/AlfredCode/Alfred-System/local-stack/apps/banking';
 const tasks = fs.readFileSync(path.join(root, 'app.html'), 'utf8');
 const css = fs.readFileSync(path.join(root, 'tray/alfred-tray.css'), 'utf8');
 const bankLayout = fs.readFileSync(path.join(bankingRoot, 'app/views/layouts/application.html.erb'), 'utf8');
